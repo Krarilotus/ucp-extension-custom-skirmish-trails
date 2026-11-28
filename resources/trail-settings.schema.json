@@ -55,6 +55,12 @@
       "minimum": 1,
       "maximum": 9999
     },
+    "starting_month": {
+      "description": "The month the trail's first mission starts in, 1 (January) to 12 (December). The game starts every trail in January.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12
+    },
     "trail_visuals": {
       "description": "Pictures that replace the game's own for this trail.",
       "type": "object",

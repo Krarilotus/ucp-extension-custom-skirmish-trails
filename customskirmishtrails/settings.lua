@@ -319,6 +319,15 @@ function settings.load(path, trailName, jsonSource)
       result.startingYear = year
     end
   end
+  if data.starting_month ~= nil then
+    local month = integer(data.starting_month)
+    if month == nil or month < 1 or month > 12 then
+      invalid(path, type(data.starting_month) == "number" and WARNING or ERROR,
+        "starting_month must be a month from 1 to 12")
+    else
+      result.startingMonth = month
+    end
+  end
 
   local visuals = data.trail_visuals
   if visuals ~= nil and getmetatable(visuals) ~= object then
@@ -364,6 +373,9 @@ function settings.load(path, trailName, jsonSource)
   end
   if result.startingYear == nil then
     info(path, "starting_year is not set; the trail starts in the game's own year")
+  end
+  if result.startingMonth == nil then
+    info(path, "starting_month is not set; the trail starts in January")
   end
   for _, jsonKey in ipairs({ "trail_button_idle", "trail_button_highlighted", "trail_background" }) do
     local key = ({ trail_button_idle = "buttonIdle", trail_button_highlighted = "buttonHighlighted",

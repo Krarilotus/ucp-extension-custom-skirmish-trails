@@ -130,6 +130,14 @@ local DATES_FIRST_SITE = { fn = "dates", offset = 0x11, bytes = "C7 81 8C 1F 00 
 local DATES_WARCHEST_SITE = { fn = "dates", offset = 0x1D, bytes = "B8 F8 34 00 00", immOffset = 1 }
 local DATES_EXTREME_SITE = { fn = "dates", offset = 0x38, bytes = "89 81 D8 22 00 00" }
 local VANILLA_START_MONTHS = { firstEditionTrail = 13200, warchestTrail = 13560, extremeTrail = 13560 }
+patches.VANILLA_START_MONTHS = VANILLA_START_MONTHS
+-- A win stores the months the mission took: "sub eax, [missionStart]" (the date now minus the
+-- mission's trail date), then "mov reg, [row*4 + monthsTaken]".
+local MONTHS_TAKEN_SITES = {
+  firstEditionTrail = { fn = "win", offset = 0x223, bytes = "2B 05 ? ? ? ? 8B 2C 8D ? ? ? ?" },
+  warchestTrail = { fn = "win", offset = 0x1FF, bytes = "2B 05 ? ? ? ? 8B 0C BD ? ? ? ?" },
+  extremeTrail = { fn = "win", offset = 0x1DA, bytes = "2B 05 ? ? ? ? 8B 0C 95 ? ? ? ?" },
+}
 
 -- The end of the loop that gives every AI player its name ("cmp esi, end / jl loop").
 local AINAMES_EXIT_SITE = { fn = "ainames", offset = 0x30D, bytes = "81 FE ? ? ? ? 0F 8C F7 FC FF FF 5F 5E C3" }
@@ -373,38 +381,65 @@ function patches.setMissionLayout(trailName, positions, missionTable)
   return missionTable or true
 end
 
----Sets the year each trail starts in. `years` maps trail names to a year, or nil to keep the
----game's own year.
-function patches.setStartYears(years)
-  if next(years) == nil then return end
+---The address of the months-taken array of `trailName` (one 4-byte entry per mission: the months
+---its win took, -1200 when a chicken skipped it, -1 before it is played), or nil.
+function patches.monthsTaken(trailName)
+  local site = siteAddress(MONTHS_TAKEN_SITES[trailName], trailName .. " months taken")
+  return site and core.readInteger(site + 9) or nil
+end
+
+---Sets the date each trail starts in. `dates` maps trail names to a date in months (year * 12 +
+---month - 1), or nil to keep the game's own date. A mission's win then counts no months below 0,
+---which a scenario map dated before its mission's trail date would give.
+function patches.setStartDates(dates)
+  if next(dates) == nil then return end
   local months = {}
   for trailName, vanilla in pairs(VANILLA_START_MONTHS) do
-    months[trailName] = years[trailName] ~= nil and years[trailName] * 12 or vanilla
+    months[trailName] = dates[trailName] or vanilla
   end
 
-  local first = siteAddress(DATES_FIRST_SITE, "the first trail's start year")
-  local warchest = siteAddress(DATES_WARCHEST_SITE, "the Warchest trail's start year")
-  local extreme = siteAddress(DATES_EXTREME_SITE, "the Extreme trail's start year")
+  local first = siteAddress(DATES_FIRST_SITE, "the first trail's start date")
+  local warchest = siteAddress(DATES_WARCHEST_SITE, "the Warchest trail's start date")
+  local extreme = siteAddress(DATES_EXTREME_SITE, "the Extreme trail's start date")
   local defaults = locate("configdefaults")
+  local taken = {}
+  for trailName, site in pairs(MONTHS_TAKEN_SITES) do
+    taken[trailName] = siteAddress(site, trailName .. " months taken")
+    if taken[trailName] == nil then return false end
+  end
   if first == nil or warchest == nil or extreme == nil or defaults == nil then return false end
   local extremeStore = core.AssemblyLambda("mov dword [ecx + YEAR_FIELD], MONTHS", {
     YEAR_FIELD = 0x22D8, MONTHS = months.extremeTrail,
   })
-  patches.guarded({
+  local sites = {
     { address = first + DATES_FIRST_SITE.immOffset, size = 4 },
     { address = warchest + DATES_WARCHEST_SITE.immOffset, size = 4 },
     { address = extreme, size = 6 },
     { address = defaults, size = 30 },
-  }, function()
+  }
+  for _, address in pairs(taken) do
+    table.insert(sites, { address = address, size = 6 })
+  end
+  patches.guarded(sites, function()
     core.insertCode(extreme, 6, { extremeStore })
     core.writeCodeInteger(first + DATES_FIRST_SITE.immOffset, months.firstEditionTrail)
     core.writeCodeInteger(warchest + DATES_WARCHEST_SITE.immOffset, months.warchestTrail)
     core.writeCodeInteger(defaults + 6, months.firstEditionTrail)
     core.writeCodeInteger(defaults + 16, months.warchestTrail)
     core.writeCodeInteger(defaults + 26, months.extremeTrail)
+    for _, address in pairs(taken) do
+      core.insertCode(address, 6, {
+        0x2B, 0x05, core.itob(core.readInteger(address + 2)), -- sub eax, [missionStart]
+        0x7D, 0x02,                                           -- jge +2
+        0x33, 0xC0,                                           -- xor eax, eax
+      })
+    end
   end)
-  log(INFO, string.format("trails start in %d, %d and %d",
-    months.firstEditionTrail // 12, months.warchestTrail // 12, months.extremeTrail // 12))
+  local function date(value)
+    return string.format("%d/%d", value % 12 + 1, value // 12)
+  end
+  log(INFO, string.format("trails start in %s, %s and %s",
+    date(months.firstEditionTrail), date(months.warchestTrail), date(months.extremeTrail)))
 end
 
 -- Player names ---------------------------------------------------------------------------

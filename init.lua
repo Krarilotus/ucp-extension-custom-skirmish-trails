@@ -360,7 +360,7 @@ return {
     local trailEntries, sourcePaths, missionTables = {}, {}, {}
     local routes = {}
     local missionCounts = {}
-    local startYears = {}
+    local startDates = {}
     for _, trail in ipairs(TRAILS) do
       local okSource, settings, entries, sourcePath = pcall(readTrailSource, config, trail)
       if not okSource then
@@ -428,7 +428,9 @@ return {
             end
           end
         end
-        startYears[trail.name] = settings.startingYear
+        local year = settings.startingYear
+          or settings.startingMonth and patches.VANILLA_START_MONTHS[trail.name] // 12
+        startDates[trail.name] = year and year * 12 + (settings.startingMonth or 1) - 1
         if settings.id ~= nil then
           patches.apply(trail.type .. " trail progress", function()
             if memory.bindProgress(trail.name) == nil then return false end
@@ -462,7 +464,7 @@ return {
         end
       end
     end
-    patches.apply("Custom trail starting years", patches.setStartYears, startYears)
+    patches.apply("Custom trail start dates", patches.setStartDates, startDates)
 
     for trailName, entries in pairs(trailEntries) do
       for index = #entries, missionCounts[trailName] + 1, -1 do

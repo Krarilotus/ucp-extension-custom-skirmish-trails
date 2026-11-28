@@ -25,16 +25,43 @@ local WIN_COMPARES = {
   warchestTrail = { fn = "win", offset = 0x2EC, bytes = "3B 3D ? ? ? ? 7C 11" },
   extremeTrail = { fn = "win", offset = 0x27B, bytes = "3B 15 ? ? ? ? 7C 11" },
 }
--- A chicken has advanced the selected and the furthest row of every trail when the click handler
--- reaches "mov ecx, trails / call" (the trail's number is pushed).
+-- A chicken has advanced the selected and the furthest row of every trail and marked the skipped
+-- row in the months taken when the click handler reaches "mov ecx, trails / call dates" (the
+-- trail's number is pushed), the call that recomputes the trails' dates from the months taken.
 local CHICKEN_SITE = { fn = "click", offset = 0x71, bytes = "B9 ? ? ? ? E8 ? ? ? ? 29 2D" }
 
-local stores = {} -- trailName -> { trail, furthest, selected, path, count, route } once the win store is detoured
+local stores = {} -- trailName -> { trail, furthest, selected, path, count, route, months } once the win store is detoured
 local chickenHooked = false
+local chickenSite = nil
+local recomputeDates = nil -- thiscall (trails, trail number), once found
 
+---The furthest row and the months taken of each row kept in the progress file `name`: the
+---furthest row on the first line, the rows' months taken on the second. Without that line a row
+---before the furthest took 0 months.
 local function readProgress(name, count)
-  local value = tonumber((storage.read(name) or ""):match("^%s*(%d+)%s*$"))
-  return value and math.min(value, count) or 0
+  local text = storage.read(name) or ""
+  local value = tonumber(text:match("^%s*(%d+)"))
+  local furthest = value and math.min(value, count) or 0
+  local months, line = {}, text:match("^%s*%d+%s*\n([^\n]*)") or ""
+  for number in line:gmatch("%-?%d+") do
+    if #months == count then break end
+    table.insert(months, tonumber(number))
+  end
+  for row = 1, count do
+    months[row] = months[row] or (row <= furthest and 0 or -1)
+  end
+  return furthest, months
+end
+
+local function saveProgress(state, furthest)
+  local months = {}
+  for row = 0, state.count - 1 do
+    months[row + 1] = tostring(core.readInteger(state.months + row * 4))
+  end
+  local ok, err = storage.write(state.path, string.format("%d\n%s\n", furthest, table.concat(months, " ")))
+  if not ok then
+    log(WARNING, "could not save trail progress: " .. tostring(err))
+  end
 end
 
 ---A node's reward of `chickens` on `trail`, added to its chicken budget for the next trail screen.
@@ -81,10 +108,7 @@ local function winStore(trail, purpose)
     end
     local value = registers.EAX
     if state.path ~= nil and value >= 1 and value <= state.count then
-      local ok, err = storage.write(state.path, tostring(value) .. "\n")
-      if not ok then
-        log(WARNING, "could not save trail progress: " .. tostring(err))
-      end
+      saveProgress(state, value)
     end
     return registers
   end)
@@ -93,20 +117,6 @@ local function winStore(trail, purpose)
   core.insertCode(store, 5, { 0x9C, core.callTo(stub), 0x9D }, nil, "after")
   stores[trail] = state
   return state
-end
-
----Keeps the furthest row of `trail` in the user data file `path` instead of the game's own progress.
-function progress.install(trail, path, count)
-  local state = winStore(trail, "the trail's own progress file")
-  if state == nil then return false end
-  state.count = count
-  state.path = path
-
-  hooks.registerHookCallback("afterInit", function()
-    local value = readProgress(state.path, count)
-    core.writeInteger(state.furthest, value)
-    core.writeInteger(state.selected, math.min(value, count - 1))
-  end)
 end
 
 local function onChicken()
@@ -121,6 +131,50 @@ local function onChicken()
       core.writeInteger(state.selected, r:suggest())
     end
   end
+  if state ~= nil and state.path ~= nil then
+    saveProgress(state, math.min(core.readInteger(state.furthest), state.count))
+  end
+end
+
+---Detours the chicken site once and binds the game's date recompute that it calls.
+local function hookChicken()
+  if chickenHooked then return true end
+  chickenSite = chickenSite or patches.siteAddress(CHICKEN_SITE, "chicken skips")
+  local dates = patches.functionAddress("dates")
+  if chickenSite == nil or dates == nil or not memory.bindTrailType()
+      or (chickenSite + 10 + core.readInteger(chickenSite + 6)) & 0xFFFFFFFF ~= dates then
+    return false
+  end
+  local trails = core.readInteger(chickenSite + 1)
+  local call = core.exposeCode(dates, 2, 1)
+  recomputeDates = function(trail) call(trails, patches.TRAIL_INDEX[trail] + 1) end
+  core.detourCode(function(registers)
+    onChicken()
+    return registers
+  end, chickenSite, 5)
+  chickenHooked = true
+  return true
+end
+
+---Keeps the furthest row and the months taken of `trail` in the user data file `path` instead of
+---the game's own progress; the game's dates of the trail follow them.
+function progress.install(trail, path, count)
+  local state = winStore(trail, "the trail's own progress file")
+  local months = patches.monthsTaken(trail)
+  if state == nil or months == nil or not hookChicken() then return false end
+  state.count = count
+  state.path = path
+  state.months = months
+
+  hooks.registerHookCallback("afterInit", function()
+    local value, taken = readProgress(state.path, count)
+    core.writeInteger(state.furthest, value)
+    core.writeInteger(state.selected, math.min(value, count - 1))
+    for row = 0, patches.CAPACITY[trail] - 1 do
+      core.writeInteger(months + row * 4, taken[row + 1] or -1)
+    end
+    recomputeDates(trail)
+  end)
 end
 
 ---For a route of side missions or parallel paths the furthest row becomes its frontier, and a
@@ -169,8 +223,7 @@ function progress.installRoute(trail, r)
   local selected = memory.TRAIL_PROGRESS_ADDRESSES[trail]
   local select = patches.siteAddress(selectSite, "side missions")
   local compare = patches.siteAddress(WIN_COMPARES[trail], "trail results")
-  local chicken = chickenHooked or patches.siteAddress(CHICKEN_SITE, "side missions")
-  if selected == nil or select == nil or compare == nil or not chicken
+  if selected == nil or select == nil or compare == nil or not hookChicken()
       or core.readInteger(select + 2) ~= selected then
     return false
   end
@@ -191,13 +244,6 @@ function progress.installRoute(trail, r)
     end
     return registers
   end, select, 6)
-  if not chickenHooked then
-    core.detourCode(function(registers)
-      onChicken()
-      return registers
-    end, chicken, 5)
-    chickenHooked = true
-  end
   -- the trail's wins and chickens come after afterInit, when the game has loaded its progress
   hooks.registerHookCallback("afterInit", function()
     r:readFiles()
