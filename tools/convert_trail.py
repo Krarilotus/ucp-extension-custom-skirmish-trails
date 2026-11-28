@@ -110,7 +110,7 @@ def mission_json(row):
                 key = column[len(prefix):]
                 if group != "icon":
                     values[key] = value
-                elif key in ("locked", "available", "won") and integer(value) is not None:
+                elif key in ("locked", "available", "won", "hover") and integer(value) is not None:
                     values[key] = int(value)
         if values:
             mission[group] = values

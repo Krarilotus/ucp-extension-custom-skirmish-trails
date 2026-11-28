@@ -288,6 +288,7 @@ local HEADERS_TYPES = {
   ["icon_locked"] = "integer",
   ["icon_available"] = "integer",
   ["icon_won"] = "integer",
+  ["icon_hover"] = "integer",
 }
 
 local ALLOW_NIL = {
@@ -304,6 +305,7 @@ local ALLOW_NIL = {
   ["icon_locked"] = true,
   ["icon_available"] = true,
   ["icon_won"] = true,
+  ["icon_hover"] = true,
   ["gold_player_1"] = true,
   ["gold_player_2"] = true,
   ["gold_player_3"] = true,

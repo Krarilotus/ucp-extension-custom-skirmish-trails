@@ -93,7 +93,7 @@ A mission file (format 1, `resources/mission.schema.json`) holds the same data a
 - `advantage` (`human_large`, `human_small`, `neutral`, `ai_small`, `ai_large`; the csv's fairness 1-5) and `start_mode` (`normal`, `crusader`, `deathmatch`; the csv's start_levels 1-3). Numbers work too;
 - `players`: one entry per player, so their number is the mission's number of players. `players[0]` is the human player: it may have `lord` and `skip_start_units`, never `ai`. The others always have `ai`, never `lord`. All have `name`, `start_position`, `team`, `aiv_type` and `gold` as needed, and AI players `color`;
 - `producible`, `recruitable`, `resources`, `tradeable`: the csv's prefixed columns as objects;
-- `icon`: `locked`, `available` and `won`, the csv's `icon_locked`, `icon_available` and `icon_won` (door pictures, each optional, see below);
+- `icon`: `locked`, `available`, `won` and `hover`, the csv's `icon_locked`, `icon_available`, `icon_won` and `icon_hover` (door pictures, each optional, see below);
 - `unit_limit`: an object, see Troop limits;
 - `extra`: any csv value that has no place above, so that nothing gets lost. A conflicting value in `extra` takes precedence and logs a warning before it can be written to CSV.
 
@@ -147,6 +147,8 @@ early is drawn shifted. Each picture is optional:
   date has come (see Scenario missions) and its map is installed.
 - `won`: drawn over the available picture once the mission is won (not when a chicken
   skipped it). Leave it out to show the game's own flag of a won mission.
+- `hover`: drawn in place of the available picture while the mouse is over the door.
+  Leave it out to keep the available picture.
 
 For a state without a picture the game draws its own marker, so a mission without
 `icon` looks as it does without a sheet. A picture number outside the sheet is
@@ -159,11 +161,14 @@ missions, the missions of parallel paths) is drawn only by its own pictures and 
 at least an `available` picture to be played.
 
 Pictures are drawn over the trail background: transparent parts of a picture show it.
-The game's chicken stays on the selected mission.
+A door with an `available` picture shows no marker of the selected mission (the knight in
+Crusader Extreme); the mission title shows which mission is selected. On a trail with door
+pictures a click takes a mission within 30 pixels of its position (the game: 10), and the
+mouse shows the `hover` picture within the same distance.
 
 ```json
 "trail_visuals": { "mission_icons": "doors.gm1" }
-"icon": { "locked": 0, "available": 1, "won": 2 }
+"icon": { "locked": 0, "available": 1, "won": 2, "hover": 3 }
 "icon": { "available": 7 }
 ```
 

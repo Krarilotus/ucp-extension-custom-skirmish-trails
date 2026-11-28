@@ -1,12 +1,13 @@
 -- Door pictures on the trail screen: trail_visuals.mission_icons and the missions'
--- icon_locked / icon_available / icon_won, each optional. A mission shows its picture of a
--- state in place of the game's marker of that state: locked (its click is not taken) until the
+-- icon_locked / icon_available / icon_won / icon_hover, each optional. A mission shows its picture
+-- of a state in place of the game's marker of that state: locked (its click is not taken) until the
 -- trail reaches it, and, with an available picture, its date has come and its map is installed;
--- available after that; a won mission draws its won picture over it. For a state without a
--- picture the game draws its own marker, so a mission without icon looks as it does without a
--- sheet. The game's chicken stays. A mission of the trail's route (route.lua) that the game's
--- furthest mission doesn't describe (a side mission, a parallel path) is reached and won by the
--- route and drawn only by its own pictures.
+-- available after that, and hover in its place while the mouse is over the door; a won mission
+-- draws its won picture over it. A door with an available picture has no marker of the selected
+-- mission on it. For a state without a picture the game draws its own marker, so a mission without
+-- icon looks as it does without a sheet. The game's chicken stays. A mission of the trail's route
+-- (route.lua) that the game's furthest mission doesn't describe (a side mission, a parallel path)
+-- is reached and won by the route and drawn only by its own pictures.
 --
 -- All sites lie in the trail screen's draw (render) and click functions, at the same offsets in
 -- Stronghold Crusader.exe and Stronghold_Crusader_Extreme.exe.
@@ -19,13 +20,21 @@ local cst_io = require("customskirmishtrails.io")
 
 local markers = {}
 
-local STATES = { "locked", "available", "won" }
+local STATES = { "locked", "available", "won", "hover" }
 local SKIPPED = -1200 -- the score of a mission a chicken skipped
 
 -- test edx, edx / mov [esp+14h], 0: the trail is in EDX, and ECX / EAX hold the trail screen's origin
 -- ((width - 800) / 2, (height - 600) / 2), from which the click test measures a mission's position
 local RENDER_SITE = { fn = "render", offset = 0x125, bytes = "85 D2 C7 44 24 14 00 00 00 00" }
 local HALF_PICTURE = 50 -- the sheet's pictures are 100 x 100
+-- the click test takes a mission within 10 pixels of its position; with door pictures, within 30
+local HIT_HALF = 30
+-- the click test's mouse position on the trail view: "mov esi, [mouseX] / sub esi, [originX] / push
+-- edi / mov edi, [mouseY] / sub edi, [originY]"
+local MOUSE_SITE = { fn = "click", offset = 0x1C9, bytes = "8B 35 ? ? ? ? 2B 35 ? ? ? ? 57 8B 3D ? ? ? ? 2B 3D ? ? ? ?" }
+-- "sub eax, 10 / sub ecx, 10 / ... add eax, 20 / ... add ecx, 20": the click test's box
+local BOX_BYTES = "83 E8 0A 83 E9 0A 3B F0 7C ? 83 C0 14 3B F0 7F ? 3B F9 7C ? 83 C1 14"
+local BOX_IMMEDIATES = { [2] = HIT_HALF, [5] = HIT_HALF, [12] = 2 * HIT_HALF, [23] = 2 * HIT_HALF }
 local RENDER_SIZE = 10
 -- the Warchest's next-mission marker: push sheet / mov ecx, screen / call draw (thiscall: sheet, picture, x, y)
 local DRAW_SITE = { fn = "render", offset = 0x88F, bytes = "68 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ?" }
@@ -38,6 +47,9 @@ local DRAW_SITE = { fn = "render", offset = 0x88F, bytes = "68 ? ? ? ? B9 ? ? ? 
 -- flags: the calls that draw the game's markers: shadow, flag (or skipped) of each mission before
 -- the furthest one (its row in EBP), the next mission's shadow and marker (its row in ESI). A shadow
 -- draw takes one argument more.
+-- knight: the calls that draw the marker of the selected mission (the knight in Crusader Extreme):
+-- its shadow and marker on a won mission in the loop, then on the next or the last mission.
+-- box: the click test's box.
 local SITES = {
   firstEditionTrail = {
     furthest = { fn = "render", offset = 0x137, bytes = "39 2D ? ? ? ? 0F 8E" },
@@ -47,6 +59,8 @@ local SITES = {
     bound = { fn = "click", offset = 0x1E6, bytes = "8B 1D ? ? ? ? 33 D2" },
     nextRow = { fn = "render", offset = 0x3CD, bytes = "8B 04 F5 ? ? ? ? 8B 0C F5" },
     flags = { 0x1F8, 0x2D9, 0x3C8, 0x3F3 },
+    knight = { 0x1A7, 0x254, 0x340, 0x366 },
+    box = { fn = "click", offset = 0x202, bytes = BOX_BYTES },
   },
   warchestTrail = {
     furthest = { fn = "render", offset = 0x653, bytes = "39 2D ? ? ? ? 0F 8E" },
@@ -56,6 +70,8 @@ local SITES = {
     bound = { fn = "click", offset = 0x239, bytes = "8B 1D ? ? ? ? 33 D2" },
     nextRow = { fn = "render", offset = 0x873, bytes = "8B 0C F5 ? ? ? ? 8B 14 F5" },
     flags = { 0x6DD, 0x77A, 0x86E, 0x899 },
+    knight = { 0x6A0, 0x710, 0x7E6, 0x80C },
+    box = { fn = "click", offset = 0x253, bytes = BOX_BYTES },
   },
   extremeTrail = {
     furthest = { fn = "render", offset = 0xAFA, bytes = "39 2D ? ? ? ? 0F 8E" },
@@ -65,14 +81,16 @@ local SITES = {
     bound = { fn = "click", offset = 0x288, bytes = "8B 1D ? ? ? ? 33 D2" },
     nextRow = { fn = "render", offset = 0xD1C, bytes = "8B 0C F5 ? ? ? ? 8B 14 F5" },
     flags = { 0xB86, 0xC23, 0xD17, 0xD42 },
+    knight = { 0xB49, 0xBB9, 0xC8F, 0xCB5 },
+    box = { fn = "click", offset = 0x2A2, bytes = BOX_BYTES },
   },
 }
 local FLAG_ARGUMENT_BYTES = { 0x14, 0x10, 0x14, 0x10 }
 local FLAG_ROWS = { "ebp", "ebp", "esi", "esi" }
 local FLAG_TABLES = { "hideWon", "hideWon", "hideNext", "hideNext" }
 
-local FLAG_STUB = [[
-  cmp byte [%s + HIDE_TABLE], 0
+local MARKER_STUB = [[
+  cmp byte [%s], 0
   je near DRAW_MARKER
   ret ARGUMENT_BYTES
 ]]
@@ -83,9 +101,9 @@ local CLICK_STUB = [[
   mov dword [SELECTED_MISSION], edx
 ]]
 
-local native = nil -- { render, sheet, screen, draw, detoured } once found
--- trailName -> { gm, count, pictures, locks, hideWon, hideNext, positions, furthest, scores, route, reach, list,
---   day, nextDay, seen, skips, version }
+local native = nil -- { render, sheet, screen, draw, mouse, detoured } once found
+-- trailName -> { gm, count, pictures, locks, hideWon, hideNext, hideKnight, selected, positions, furthest,
+--   scores, route, reach, list, day, nextDay, seen, skips, version }
 local doors = {}
 
 local function siteOf(site)
@@ -94,18 +112,20 @@ end
 
 local function resolveNative()
   if native == nil then
-    local render, drawSite = siteOf(RENDER_SITE), siteOf(DRAW_SITE)
-    native = render ~= nil and drawSite ~= nil and {
+    local render, drawSite, mouse = siteOf(RENDER_SITE), siteOf(DRAW_SITE), siteOf(MOUSE_SITE)
+    native = render ~= nil and drawSite ~= nil and mouse ~= nil and {
       render = render,
       sheet = core.readInteger(drawSite + 1),
       screen = core.readInteger(drawSite + 6),
       draw = core.exposeCode((drawSite + 15 + core.readInteger(drawSite + 11)) & 0xFFFFFFFF, 5, 1),
+      mouse = { x = core.readInteger(mouse + 2), originX = core.readInteger(mouse + 8),
+        y = core.readInteger(mouse + 15), originY = core.readInteger(mouse + 21) },
     } or false
   end
   return native or nil
 end
 
----The icon sheet's pictures of `entry` ({ locked, available, won }, each nil when left out or
+---The icon sheet's pictures of `entry` ({ locked, available, won, hover }, each nil when left out or
 ---outside the sheet's `count` pictures).
 local function picturesOf(trailName, index, entry, count)
   local pictures = {}
@@ -184,6 +204,7 @@ local function onRender(registers)
         core.writeByte(door.hideWon + slot, 0)
         core.writeByte(door.hideNext + slot, 0)
       end
+      core.writeByte(door.hideKnight, 0)
       if door.reach ~= nil then
         core.writeInteger(door.reach, furthest)
       end
@@ -206,14 +227,23 @@ local function onRender(registers)
     door.seen, door.skips, door.version = furthest, skips, version
     update(door, furthest, skips)
   end
+  local selected = door.list[core.readInteger(door.selected) + 1]
+  core.writeByte(door.hideKnight, selected ~= nil and selected.pictures[2] ~= nil and 1 or 0)
+  local mouse = native.mouse
+  local mouseX = core.readInteger(mouse.x) - core.readInteger(mouse.originX)
+  local mouseY = core.readInteger(mouse.y) - core.readInteger(mouse.originY)
   for index = 1, door.count do
     local slot, item = index - 1, door.list[index]
     local pictures = item.pictures
+    local px = core.readInteger(door.positions + slot * 8)
+    local py = core.readInteger(door.positions + slot * 8 + 4)
     -- a door is centred where the click test takes the mission
-    local x = core.readInteger(door.positions + slot * 8) + registers.ECX - HALF_PICTURE
-    local y = core.readInteger(door.positions + slot * 8 + 4) + registers.EAX - HALF_PICTURE
+    local x = px + registers.ECX - HALF_PICTURE
+    local y = py + registers.EAX - HALF_PICTURE
+    local hovered = item.isOpen and pictures[4] ~= nil
+      and math.abs(mouseX - px) <= HIT_HALF and math.abs(mouseY - py) <= HIT_HALF
     -- the game's draw counts pictures from 1
-    local picture = item.isOpen and pictures[2] or not item.isOpen and pictures[1]
+    local picture = hovered and pictures[4] or item.isOpen and pictures[2] or not item.isOpen and pictures[1]
     if picture then
       native.draw(native.screen, door.gm, picture + 1, x, y)
     end
@@ -235,13 +265,18 @@ function markers.install(trailName, sheetPath, count, r)
   local bound = r ~= nil and siteOf(sites.bound)
   if bound == nil then return end
   local positions = patches.positionTable(trailName)
-  local flags = {}
+  local flags, knights = {}, {}
   for index, offset in ipairs(sites.flags) do
     flags[index] = siteOf({ fn = "render", offset = offset, bytes = "E8 ? ? ? ?" })
     if flags[index] == nil then return end
   end
+  for index, offset in ipairs(sites.knight) do
+    knights[index] = siteOf({ fn = "render", offset = offset, bytes = "E8 ? ? ? ?" })
+    if knights[index] == nil then return end
+  end
+  local box = siteOf(sites.box)
   if furthest == nil or scores == nil or hit == nil or miss == nil or nextRow == nil or positions == nil
-      or resolveNative() == nil then
+      or box == nil or resolveNative() == nil then
     return
   end
   if core.readInteger(nextRow + 3) ~= positions + 4 then
@@ -268,9 +303,10 @@ function markers.install(trailName, sheetPath, count, r)
 
   local locks = core.allocate(patches.CAPACITY[trailName], true)
   local tables = { hideWon = core.allocate(patches.CAPACITY[trailName], true),
-    hideNext = core.allocate(patches.CAPACITY[trailName], true) }
+    hideNext = core.allocate(patches.CAPACITY[trailName], true), hideKnight = core.allocate(1, true) }
   local reach = bound and core.allocate(4, true)
   local hitSize = 6
+  local selected = core.readInteger(hit + 2)
   local patched = { { address = hit, size = hitSize } }
   if bound then
     table.insert(patched, { address = bound, size = 6 })
@@ -278,6 +314,10 @@ function markers.install(trailName, sheetPath, count, r)
   for _, flag in ipairs(flags) do
     table.insert(patched, { address = flag, size = 5 })
   end
+  for _, knight in ipairs(knights) do
+    table.insert(patched, { address = knight, size = 5 })
+  end
+  table.insert(patched, { address = box, size = 24 })
   if not native.detoured then
     table.insert(patched, { address = native.render, size = RENDER_SIZE })
   end
@@ -285,18 +325,27 @@ function markers.install(trailName, sheetPath, count, r)
     if not native.detoured then
       core.detourCode(onRender, native.render, RENDER_SIZE)
     end
-    for index, flag in ipairs(flags) do
-      -- cmp byte [row + table], 0 / je draw / ret: the game's marker of a mission's state is drawn
-      -- only where the mission has no picture of its own for it
-      local target = (flag + 5 + core.readInteger(flag + 1)) & 0xFFFFFFFF
-      local stub = core.allocateAssembly(FLAG_STUB:format(FLAG_ROWS[index]), {
-        HIDE_TABLE = tables[FLAG_TABLES[index]], DRAW_MARKER = target,
-        ARGUMENT_BYTES = FLAG_ARGUMENT_BYTES[index],
+    -- cmp byte [hide], 0 / je draw / ret: the game draws its marker only where hide is 0
+    local function gate(call, operand, hide, argumentBytes)
+      local target = (call + 5 + core.readInteger(call + 1)) & 0xFFFFFFFF
+      local stub = core.allocateAssembly(MARKER_STUB:format(operand), {
+        HIDE_TABLE = hide, DRAW_MARKER = target, ARGUMENT_BYTES = argumentBytes,
       })
-      core.writeCodeInteger(flag + 1, core.getRelativeAddress(flag, stub, -5))
+      core.writeCodeInteger(call + 1, core.getRelativeAddress(call, stub, -5))
+    end
+    -- the game's marker of a mission's state only where the mission has no picture of its own for it
+    for index, flag in ipairs(flags) do
+      gate(flag, FLAG_ROWS[index] .. " + HIDE_TABLE", tables[FLAG_TABLES[index]], FLAG_ARGUMENT_BYTES[index])
+    end
+    -- the selected mission's marker only where that mission has no available picture
+    for index, knight in ipairs(knights) do
+      gate(knight, "HIDE_TABLE", tables.hideKnight, FLAG_ARGUMENT_BYTES[index])
+    end
+    for offset, value in pairs(BOX_IMMEDIATES) do
+      core.writeCodeByte(box + offset, value)
     end
     core.insertCode(hit, hitSize, { core.AssemblyLambda(CLICK_STUB, {
-      LOCK_TABLE = locks, MISS = miss, SELECTED_MISSION = core.readInteger(hit + 2),
+      LOCK_TABLE = locks, MISS = miss, SELECTED_MISSION = selected,
     }) })
     if bound then
       -- mov ebx, [reach]: the last mission that can be clicked, side missions included
@@ -311,6 +360,7 @@ function markers.install(trailName, sheetPath, count, r)
   native.detoured = true
   local door = {
     count = count, pictures = sheet.pictures, locks = locks, hideWon = tables.hideWon, hideNext = tables.hideNext,
+    hideKnight = tables.hideKnight, selected = selected,
     positions = positions, route = r, reach = reach or nil,
     furthest = core.readInteger(furthest + 2), scores = core.readInteger(scores + 3),
   }
