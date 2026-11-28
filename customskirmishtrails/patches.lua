@@ -142,6 +142,23 @@ local MONTHS_TAKEN_SITES = {
   extremeTrail = { fn = "win", offset = 0x1DA, bytes = "2B 05 ? ? ? ? 8B 0C 95 ? ? ? ?" },
 }
 
+-- The trail screen's date, in the first trail's copy of the render code: "add reg, imm" onto the
+-- view's origin. The month is right-aligned to x, the year starts 5 to its right and " A.D." (two
+-- language branches) 10 to its right and 5 lower. The other trails' copies follow at DATE_COPY.
+local DATE_SITES = {
+  { offset = 0x566, bytes = "83 C2 10", immOffset = 2, immSize = 1, axis = "y", delta = 0 },          -- year
+  { offset = 0x56A, bytes = "05 B7 02 00 00", immOffset = 1, immSize = 4, axis = "x", delta = 5 },    -- year
+  { offset = 0x5BF, bytes = "83 C6 10", immOffset = 2, immSize = 1, axis = "y", delta = 0 },          -- month
+  { offset = 0x5C5, bytes = "81 C7 B2 02 00 00", immOffset = 2, immSize = 4, axis = "x", delta = 0 }, -- month
+  { offset = 0x606, bytes = "83 C0 15", immOffset = 2, immSize = 1, axis = "y", delta = 5 },          -- A.D.
+  { offset = 0x60A, bytes = "81 C1 BC 02 00 00", immOffset = 2, immSize = 4, axis = "x", delta = 10 },
+  { offset = 0x623, bytes = "83 C2 15", immOffset = 2, immSize = 1, axis = "y", delta = 5 },
+  { offset = 0x627, bytes = "05 BC 02 00 00", immOffset = 1, immSize = 4, axis = "x", delta = 10 },
+}
+local DATE_COPY = { firstEditionTrail = 0, warchestTrail = 0x4A7, extremeTrail = 0x950 }
+-- y + 5 is a signed byte
+patches.DATE_MAX_Y = 127 - 5
+
 -- The end of the loop that gives every AI player its name ("cmp esi, end / jl loop").
 local AINAMES_EXIT_SITE = { fn = "ainames", offset = 0x30D, bytes = "81 FE ? ? ? ? 0F 8C F7 FC FF FF 5F 5E C3" }
 local AINAMES_LOOP_OFFSET = 0x10
@@ -443,6 +460,23 @@ function patches.setStartDates(dates)
   end
   log(INFO, string.format("trails start in %s, %s and %s",
     date(months.firstEditionTrail), date(months.warchestTrail), date(months.extremeTrail)))
+end
+
+---Draws `trailName`'s date on its trail screen with the month ending at `date.x` and the date's
+---top at `date.y` (800 x 600 trail screen pixels). The other trails keep the game's place.
+function patches.setDatePosition(trailName, date)
+  local edits = {}
+  for _, site in ipairs(DATE_SITES) do
+    local address = siteAddress({ fn = "render", offset = site.offset + DATE_COPY[trailName], bytes = site.bytes },
+      trailName .. " date position")
+    if address == nil then return false end
+    table.insert(edits, { address = address + site.immOffset, size = site.immSize, value = date[site.axis] + site.delta })
+  end
+  patches.guarded(edits, function()
+    for _, edit in ipairs(edits) do
+      writeImmediate(edit.address, edit.size, edit.value)
+    end
+  end)
 end
 
 -- Player names ---------------------------------------------------------------------------

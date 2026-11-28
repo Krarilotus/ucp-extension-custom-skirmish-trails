@@ -405,6 +405,9 @@ return {
       missionCounts[trail.name] = patches.VANILLA_COUNT[trail.name]
       if settings ~= nil then
         patches.apply(trail.type .. " trail artwork", visuals.applyVisuals, trail.name, settings.visuals)
+        if settings.visuals.date ~= nil then
+          patches.apply(trail.type .. " trail date position", patches.setDatePosition, trail.name, settings.visuals.date)
+        end
         -- A source path is recorded only when its mission rows were loaded.
         if (sourcePaths[trail.name] ~= nil and trailEntries[trail.name] == nil)
             or (trail.name == "extremeTrail" and expandsExtreme and missionTables[trail.name] == nil) then

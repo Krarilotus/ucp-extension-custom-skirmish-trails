@@ -349,6 +349,19 @@ function settings.load(path, trailName, jsonSource)
       report(path, ERROR, "trail_visuals.%s must be a string", jsonKey)
     end
   end
+  local date = visuals and visuals.date
+  if date ~= nil then
+    if getmetatable(date) ~= object or type(date.x) ~= "number" or type(date.y) ~= "number" then
+      report(path, ERROR, "trail_visuals.date needs numeric x and y coordinates")
+    else
+      local x, y = math.tointeger(date.x), math.tointeger(date.y)
+      if x == nil or y == nil or x < 0 or y < 0 or x > MAX_X or y > patches.DATE_MAX_Y then
+        invalid(path, WARNING, "trail_visuals.date needs whole coordinates, x 0-%d and y 0-%d", MAX_X, patches.DATE_MAX_Y)
+      else
+        result.visuals.date = { x = x, y = y }
+      end
+    end
+  end
 
   result.positions = readPositions(path, data.trail_mission_positions, trailName)
   -- read by route.lua: by init.lua before the mission count for a route of files, after it otherwise

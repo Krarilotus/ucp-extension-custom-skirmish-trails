@@ -112,6 +112,16 @@
         "next_highlighted": {
           "description": "Picture path for the trail screen's hand to the briefing under the mouse (180 x 180); omission keeps the game's.",
           "type": "string"
+        },
+        "date": {
+          "description": "Where the trail screen draws the date, in pixels of the 800 x 600 trail screen: x is where the month ends (right-aligned, the year follows), y the date's top. Omission keeps the game's place (690, 16).",
+          "type": "object",
+          "properties": {
+            "x": { "type": "integer", "minimum": 0, "maximum": 800 },
+            "y": { "type": "integer", "minimum": 0, "maximum": 122 }
+          },
+          "required": ["x", "y"],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
