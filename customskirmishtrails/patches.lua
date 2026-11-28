@@ -35,6 +35,9 @@ local FUNCTION_AOBS = {
   configdefaults = "C7 05 ? ? ? ? 90 33 00 00 C7 05 ? ? ? ? F8 34 00 00 C7 05 ? ? ? ? 60 36 00 00",
   -- RenderCurrentMenuView, which calls the prepare function of a menu view that opens
   menuview = "56 8B 35 ? ? ? ? 57 33 FF 3B F7 74 ? 8B FF 8B 46 04 39 05",
+  -- the user config writer's rows of the first trail: "push esi / push count / push 4 / push
+  -- address / call fwrite"; the other two trails' rows follow (the reader pushes ebp as the count)
+  configrows = "56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 83 C4 40 56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 56 6A 32 6A 04 68",
 }
 
 -- Every hardcoded mission count in the trail screens. "N-1" sites hold the last mission's

@@ -29,6 +29,13 @@ local WIN_COMPARES = {
 -- row in the months taken when the click handler reaches "mov ecx, trails / call dates" (the
 -- trail's number is pushed), the call that recomputes the trails' dates from the months taken.
 local CHICKEN_SITE = { fn = "click", offset = 0x71, bytes = "B9 ? ? ? ? E8 ? ? ? ? 29 2D" }
+-- Where the user config writer saves each trail's furthest row, selected row and months taken:
+-- "push esi / push count / push 4 / push address / call fwrite".
+local CONFIG_ROWS = {
+  firstEditionTrail = { furthest = 0x00, selected = 0x1E, months = 0x4E },
+  warchestTrail = { furthest = 0x6F, selected = 0x7E, months = 0x9C },
+  extremeTrail = { furthest = 0xAE, selected = 0xBD, months = 0xDB },
+}
 
 local stores = {} -- trailName -> { trail, furthest, selected, path, count, route, months } once the win store is detoured
 local chickenHooked = false
@@ -156,8 +163,23 @@ local function hookChicken()
   return true
 end
 
+---The operands of the config writer's pushes of the furthest row, the selected row and the months
+---taken of `state`'s trail, or nil when one doesn't push the address the trail uses.
+local function configRows(state)
+  local operands = {}
+  for field, offset in pairs(CONFIG_ROWS[state.trail]) do
+    local count = field == "months" and patches.CAPACITY[state.trail] or 1
+    local site = patches.siteAddress({ fn = "configrows", offset = offset,
+      bytes = string.format("56 6A %02X 6A 04 68 ? ? ? ? E8", count) }, "the game's own trail progress")
+    if site == nil or core.readInteger(site + 6) ~= state[field] then return nil end
+    operands[field] = site + 6
+  end
+  return operands
+end
+
 ---Keeps the furthest row and the months taken of `trail` in the user data file `path` instead of
----the game's own progress; the game's dates of the trail follow them.
+---the game's own progress; the game's dates of the trail follow them. The game's config saves the
+---game's own rows, as loaded at startup.
 function progress.install(trail, path, count)
   local state = winStore(trail, "the trail's own progress file")
   local months = patches.monthsTaken(trail)
@@ -165,8 +187,18 @@ function progress.install(trail, path, count)
   state.count = count
   state.path = path
   state.months = months
+  local config = configRows(state)
+  if config == nil then return false end
+  local monthsSize = patches.CAPACITY[trail] * 4
+  local own = core.allocate(8 + monthsSize, true)
 
   hooks.registerHookCallback("afterInit", function()
+    core.writeInteger(own, core.readInteger(state.furthest))
+    core.writeInteger(own + 4, core.readInteger(state.selected))
+    core.copyMemory(own + 8, months, monthsSize)
+    core.writeCodeInteger(config.furthest, own)
+    core.writeCodeInteger(config.selected, own + 4)
+    core.writeCodeInteger(config.months, own + 8)
     local value, taken = readProgress(state.path, count)
     core.writeInteger(state.furthest, value)
     core.writeInteger(state.selected, math.min(value, count - 1))
