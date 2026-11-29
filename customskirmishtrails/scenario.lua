@@ -776,6 +776,7 @@ local function launch(b, mission, how)
   writeName(b.chosenMap, mission.fileName)
   core.writeInteger(b.difficulty, DIFFICULTY_NORMAL)
   b.launcher(how)
+  patches.moveScenarioDate(mission.trailName, mission.index)
   -- scenario_briefing: the mission's own briefing text instead of the map's description
   local briefing = mission.entry.scenario_briefing
   if type(briefing) == "string" and briefing ~= "" then

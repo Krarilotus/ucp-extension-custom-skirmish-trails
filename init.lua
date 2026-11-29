@@ -575,6 +575,9 @@ return {
       end
       local _, startInstalled = scenario.enable(function(trailName) return REGISTRY[trailName] end,
         requested.scenarios, maps, requested.limits, briefingGold)
+      if requested.scenarios and next(startDates) ~= nil then
+        patches.apply("Trail dates in scenario missions", patches.bindScenarioDates, startDates)
+      end
 
       local language = data.version.getGameLanguage() or ""
 

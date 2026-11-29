@@ -33,6 +33,8 @@ local FUNCTION_AOBS = {
   -- stops before +0x1A, where aiSwapper detours the AI part of this function
   lordtype = "8B 44 24 04 83 3C 85 ? ? ? ? FF 75 2F 69 C0",
   configdefaults = "C7 05 ? ? ? ? 90 33 00 00 C7 05 ? ? ? ? F8 34 00 00 C7 05 ? ? ? ? 60 36 00 00",
+  -- as a map loads: the year of each of its events that has passed (a repeating invasion's)
+  eventyears = "83 EC 10 A1 ? ? ? ? 33 C4 89 44 24 0C 81 3D ? ? ? ? E8 03 00 00 56 57 8B F1 7D 0A",
   -- RenderCurrentMenuView, which calls the prepare function of a menu view that opens
   menuview = "56 8B 35 ? ? ? ? 57 33 FF 3B F7 74 ? 8B FF 8B 46 04 39 05",
   -- the user config writer's rows of the first trail: "push esi / push count / push 4 / push
@@ -210,6 +212,32 @@ local CHICKEN_MONTHS_SITES = {
   warchestTrail = { fn = "dates", offset = 0x1B8, bytes = "8D 81 A4 1F 00 00" },
   extremeTrail = { fn = "dates", offset = 0x356, bytes = "8D 81 48 21 00 00" },
 }
+-- A map's dates, in eventyears: "cmp [startYear], 1000" (the map's start year and month, 0x80 into
+-- the map's state), "cmp [state + 0x5AC], edi" (its number of events), "mov [state + 0x14540], eax"
+-- (a copy of its start year), "lea eax, [state + 0x5B4]" (the events from 0x5B0, 0xE4 bytes each:
+-- month, year, type; an invasion (type 1) keeps a copy of its year at 0x7C, 0 when none), "mov ecx,
+-- [year]" and "mov ecx, [month]" (the game's date, compared with each event's).
+local MAP_DATE_SITES = {
+  start = { fn = "eventyears", offset = 0xE, bytes = "81 3D ? ? ? ? E8 03 00 00" },
+  count = { fn = "eventyears", offset = 0x78, bytes = "39 BE AC 05 00 00" },
+  copy = { fn = "eventyears", offset = 0x7E, bytes = "89 86 40 45 01 00" },
+  events = { fn = "eventyears", offset = 0x86, bytes = "8D 86 B4 05 00 00" },
+  year = { fn = "eventyears", offset = 0x92, bytes = "8B 0D ? ? ? ? 3B CA" },
+  month = { fn = "eventyears", offset = 0x9E, bytes = "8B 0D ? ? ? ? 3B 48 FC" },
+  stride = { fn = "eventyears", offset = 0xC6, bytes = "05 E4 00 00 00" },
+}
+local MAP_STATE = { start = 0x80, count = 0x5AC, copy = 0x14540, events = 0x5B0, stride = 0xE4, invasionYear = 0x7C }
+local INVASION = 1
+-- The trail's Start: "mov ecx, [selected*4 + missionDates]" for each trail, and the game's date and
+-- start date set from the selected mission's: "mov [year], eax / mov [month], edx / mov [startYear],
+-- eax / mov [startMonth], edx".
+local MISSION_DATE_SITES = {
+  firstEditionTrail = { fn = "setup", offset = 0x21D, bytes = "8B 0C 8D ? ? ? ? 89 0D" },
+  warchestTrail = { fn = "setup", offset = 0x1FA, bytes = "8B 0C 95 ? ? ? ? 89 0D" },
+  extremeTrail = { fn = "setup", offset = 0x1D1, bytes = "8B 0C 85 ? ? ? ? 89 0D" },
+}
+local GAME_DATE_SITE = { fn = "setup", offset = 0x238, bytes = "A3 ? ? ? ? 89 15 ? ? ? ? A3 ? ? ? ? 89 15 ? ? ? ?" }
+local scenarioDates = nil -- { trails, missions, year, month, startYear, startMonth, state } once bound
 -- A win stores the months the mission took: "sub eax, [missionStart]" (the date now minus the
 -- mission's trail date), then "mov reg, [row*4 + monthsTaken]".
 local MONTHS_TAKEN_SITES = {
@@ -669,6 +697,60 @@ function patches.setStartDates(dates)
   end
   log(INFO, string.format("trails start in %s, %s and %s",
     date(months.firstEditionTrail), date(months.warchestTrail), date(months.extremeTrail)))
+end
+
+---Binds the dates a scenario mission of each trail in `trails` (trailName -> its start date) starts on.
+function patches.bindScenarioDates(trails)
+  local sites = {}
+  for name, site in pairs(MAP_DATE_SITES) do
+    sites[name] = siteAddress(site, "the dates of scenario missions")
+    if sites[name] == nil then return false end
+  end
+  local game = siteAddress(GAME_DATE_SITE, "the dates of scenario missions")
+  if game == nil then return false end
+  local missions = {}
+  for trailName in pairs(trails) do
+    local site = siteAddress(MISSION_DATE_SITES[trailName], "the dates of scenario missions")
+    if site == nil then return false end
+    missions[trailName] = core.readInteger(site + 3)
+  end
+  scenarioDates = {
+    missions = missions, state = core.readInteger(sites.start + 2) - MAP_STATE.start,
+    year = core.readInteger(sites.year + 2), month = core.readInteger(sites.month + 2),
+    startYear = core.readInteger(game + 12), startMonth = core.readInteger(game + 18),
+  }
+end
+
+---Moves the game's date, the start date, the map's start date and its events by the same months,
+---so that `trailName` mission `mission`, whose map has just loaded, starts on its trail date and its
+---events keep their distance from the start. Nothing for a trail without its own start date.
+function patches.moveScenarioDate(trailName, mission)
+  local d = scenarioDates
+  local dates = d and d.missions[trailName]
+  if dates == nil then return end
+  local delta = core.readInteger(dates + (mission - 1) * 4)
+    - (core.readInteger(d.year) * 12 + core.readInteger(d.month))
+  if delta == 0 then return end
+  -- moves the month and year at `month`, `year`; the number of years moved
+  local function move(month, year)
+    local old = core.readInteger(year)
+    local months = old * 12 + core.readInteger(month) + delta
+    core.writeInteger(month, months % 12)
+    core.writeInteger(year, months // 12)
+    return months // 12 - old
+  end
+  move(d.month, d.year)
+  move(d.startMonth, d.startYear)
+  move(d.state + MAP_STATE.start + 4, d.state + MAP_STATE.start)
+  core.writeInteger(d.state + MAP_STATE.copy, core.readInteger(d.state + MAP_STATE.start))
+  for index = 0, core.readInteger(d.state + MAP_STATE.count) - 1 do
+    local event = d.state + MAP_STATE.events + index * MAP_STATE.stride
+    local years = move(event, event + 4)
+    local copy = event + MAP_STATE.invasionYear
+    if core.readInteger(event + 8) == INVASION and core.readInteger(copy) ~= 0 then
+      core.writeInteger(copy, core.readInteger(copy) + years)
+    end
+  end
 end
 
 ---Sets the months a chicken adds to the date of each trail in `months` (trailName -> months).
