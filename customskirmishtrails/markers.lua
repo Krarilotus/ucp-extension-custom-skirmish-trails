@@ -6,7 +6,7 @@
 -- draws its won picture over it. A door with an available picture has no marker of the selected
 -- mission on it. For a state without a picture the game draws its own marker, so a mission without
 -- icon looks as it does without a sheet, except outside the 800 x 600 view, where the game's markers
--- aren't drawn. A picture that would leave the screen is not drawn. The game's chicken stays. A mission of the trail's route
+-- aren't drawn. A picture that would leave the screen at its left or right edge is not drawn. The game's chicken stays. A mission of the trail's route
 -- (route.lua) that the game's furthest mission doesn't describe (a side mission, a parallel path)
 -- is reached and won by the route and drawn only by its own pictures.
 --
@@ -207,11 +207,12 @@ local function onRender(registers)
         core.writeByte(door.hideWon + slot, hide)
         core.writeByte(door.hideNext + slot, hide)
       end
-      core.writeByte(door.hideKnight, 0)
       if door.reach ~= nil then
         core.writeInteger(door.reach, furthest)
       end
     end
+    local selected = core.readInteger(door.selected)
+    core.writeByte(door.hideKnight, selected >= 0 and selected < door.count and not inView(door, selected) and 1 or 0)
     return registers
   end
   local now = os.time()
@@ -235,7 +236,7 @@ local function onRender(registers)
   -- ECX / EAX: the view's origin on the screen
   local mouseX = core.readInteger(native.mouse.x) - registers.ECX
   local mouseY = core.readInteger(native.mouse.y) - registers.EAX
-  local width, height = 2 * registers.ECX + 800, 2 * registers.EAX + 600
+  local width = 2 * registers.ECX + 800
   local gm = door.small and door.smallGm or door.gm
   for index = 1, door.count do
     local slot, item = index - 1, door.list[index]
@@ -250,8 +251,8 @@ local function onRender(registers)
       and math.abs(mouseX - px) <= half and math.abs(mouseY - py) <= half
     -- the game's draw counts pictures from 1
     local picture = hovered and pictures[4] or item.isOpen and pictures[2] or not item.isOpen and pictures[1]
-    -- the game's draw doesn't clip at the screen's right edge
-    if x >= 0 and y >= 0 and x + PICTURE <= width and y + PICTURE <= height then
+    -- the game's draw clips at the top and bottom of the screen, not at its left and right edges
+    if x >= 0 and x + PICTURE <= width then
       if picture then
         native.draw(native.screen, gm, picture + 1, x, y)
       end

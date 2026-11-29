@@ -146,7 +146,7 @@
           "$ref": "#/definitions/screenPoint"
         },
         "finished": {
-          "description": "Where the trail screen starts the line shown once the trail is finished. Omission keeps the game's place (220, 574).",
+          "description": "Where the trail screen centres the line shown once the trail is finished. Omission keeps the game's place (220, 574).",
           "$ref": "#/definitions/screenPoint"
         },
         "chicken": {

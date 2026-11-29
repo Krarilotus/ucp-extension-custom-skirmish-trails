@@ -189,7 +189,7 @@ for this trail; without one the game's place stays:
 |---|---|---|
 | `title` | where the mission number starts; its name and the year line below move with it | (10, 16) |
 | `date` | where the month ends (the year follows it), and the date's top | (690, 16) |
-| `finished` | where the "trail finished" line starts | (220, 574) |
+| `finished` | the centre of the "trail finished" line | (220, 574) |
 | `chicken` | the chicken's top left corner (its number moves with it) | (363, 425) |
 | `back` | the back button's top left corner | (500, 470) |
 | `next` | the next button's top left corner | (620, 470) |
