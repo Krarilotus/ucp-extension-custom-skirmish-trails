@@ -3,7 +3,8 @@
 -- The trail briefing shows the same: the human player's gold and, when the mission gives an AI
 -- player its own gold, one value per AI player, or the lowest and highest where those don't fit.
 -- A scenario mission starts with its map's gold (docs/trail-files.md): gold_player_1 ..
--- gold_player_8 don't apply, and its briefing shows no gold.
+-- gold_player_8 don't apply, and its briefing shows the gold scenario.briefingGold gives, or no
+-- gold while that isn't known.
 
 local memory = require('customskirmishtrails.memory')
 local patches = require('customskirmishtrails.patches')
@@ -22,6 +23,7 @@ local HUMAN_SITE = { fn = "brief", offset = 0x3B2, bytes = LINE_BYTES }
 local AI_SITE = { fn = "brief", offset = 0x3FC, bytes = LINE_BYTES }
 local AI_LABEL_CALL_SITE = { fn = "brief", offset = 0x368, bytes = "E8 ? ? ? ?" }
 local GAME_VALUE_SIZE = 10
+local TABLE_OPERAND = 3
 local LINE_SIZE = 21
 local AI_TEXT_SIZE = 128
 -- The AI line's coin is drawn 0x46 px right of its number. The text routine right-aligns a text
@@ -38,21 +40,32 @@ local function gold(entry, player)
   return entry ~= nil and math.tointeger(tonumber(entry[string.format("gold_player_%d", player)])) or nil
 end
 
----The AI players' gold in player order, or nil when the mission gives no AI player its own gold.
-local function aiGold(entry, gameValue)
+---The AI players' gold in player order (`gameValue`: the game's value, `grant`: the table's value
+---the game queues), nil when the mission gives no AI player its own gold, or false when the
+---briefing shows none.
+local function aiGold(entry, gameValue, grant, ownGold)
   if entry == nil then
     return nil
   end
   local players = math.min(math.tointeger(tonumber(entry.num_players)) or 8, 8)
-  local values, own = {}, false
+  local values, own = {}, scenario.isScenario(entry)
   for player = 2, players do
     if interface.hasAi(entry, player) then
-      local value = gold(entry, player)
+      local value = scenario.briefingGold(entry, player, grant)
+      if value == false then
+        return false
+      end
+      if value == nil and ownGold then
+        value = gold(entry, player)
+      end
       own = own or value ~= nil
       table.insert(values, value or gameValue)
     end
   end
-  return own and values or nil
+  if not own then
+    return nil
+  end
+  return #values > 0 and values or false
 end
 
 ---The AI players' gold as the briefing shows it: every value ("4000 / 3000 / 4000") when that
@@ -70,8 +83,8 @@ local function aiGoldText(textObject, values)
   return low == high and tostring(low) or string.format("%d - %d", low, high)
 end
 
----The code that replaces the gold line at `address`: `stub` gets the game's value in EAX and sets
----EAX to the number to draw and EDX to a text to draw instead, or 0.
+---The code that replaces the gold line at `address`: `stub` gets the game's value in EAX and the
+---table index in EDX, and sets EAX to the number to draw and EDX to a text to draw instead, or 0.
 local function lineCode(address, stub, drawText)
   local gameValue = {}
   for index, byte in ipairs(core.readBytes(address, GAME_VALUE_SIZE)) do
@@ -99,6 +112,7 @@ local function lineCode(address, stub, drawText)
 end
 
 ---`ownGold`: whether the mission's gold_player_N reach the game, so the briefing shows them.
+---True when the briefing's gold lines are replaced.
 local function showInBriefing(ownGold)
   local human = patches.siteAddress(HUMAN_SITE, "the human player's gold in the briefing")
   local ai = patches.siteAddress(AI_SITE, "the AI players' gold in the briefing")
@@ -112,29 +126,31 @@ local function showInBriefing(ownGold)
   local noText = core.allocate(1, true)
   assert(aiText ~= nil and aiText ~= 0 and noText ~= nil and noText ~= 0, "out of memory")
   local shownValues = nil
+  local humanTable, aiTable = core.readInteger(human + TABLE_OPERAND), core.readInteger(ai + TABLE_OPERAND)
 
   local humanStub = patches.luaStub(function(registers)
     local entry = memory.currentEntry()
-    local value = ownGold and gold(entry, 1) or nil
-    if value ~= nil then
+    local value = scenario.briefingGold(entry, 1, core.readInteger(humanTable + 8 * registers.EDX))
+    if value == nil and ownGold then
+      value = gold(entry, 1)
+    end
+    if value then
       registers.EAX = value
     end
-    registers.EDX = scenario.isScenario(entry) and noText or 0
+    registers.EDX = value == false and noText or 0
     return registers
   end)
   local aiStub = patches.luaStub(function(registers)
     local entry = memory.currentEntry()
-    if scenario.isScenario(entry) then
-      registers.EDX = noText
-      return registers
+    local values = aiGold(entry, registers.EAX, core.readInteger(aiTable + 8 * registers.EDX), ownGold)
+    if values then
+      local key = table.concat(values, " / ")
+      if key ~= shownValues then
+        core.writeString(aiText, aiGoldText(textObject, values):sub(1, AI_TEXT_SIZE - 1) .. "\0")
+        shownValues = key
+      end
     end
-    local values = ownGold and aiGold(entry, registers.EAX) or nil
-    local key = values and table.concat(values, " / ")
-    if key ~= nil and key ~= shownValues then
-      core.writeString(aiText, aiGoldText(textObject, values):sub(1, AI_TEXT_SIZE - 1) .. "\0")
-      shownValues = key
-    end
-    registers.EDX = values ~= nil and aiText or 0
+    registers.EDX = values and aiText or values == false and noText or 0
     return registers
   end)
 
@@ -142,6 +158,7 @@ local function showInBriefing(ownGold)
     core.insertCode(human, LINE_SIZE, lineCode(human, humanStub, drawText))
     core.insertCode(ai, LINE_SIZE, lineCode(ai, aiStub, drawText))
   end)
+  return true
 end
 
 function startgold.enable(customGold, scenarios)
@@ -158,7 +175,7 @@ function startgold.enable(customGold, scenarios)
       return registers
     end, detourAddress, 6)
   end)
-  if ownGold or scenarios then patches.apply("Custom gold in trail briefings", showInBriefing, ownGold) end
+  return (ownGold or scenarios) and patches.apply("Custom gold in trail briefings", showInBriefing, ownGold) or false
 end
 
 return startgold

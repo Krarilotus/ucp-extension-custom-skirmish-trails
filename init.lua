@@ -34,6 +34,8 @@ local TRAILS = {
 local MAP_OVERRIDES = {}
 -- per trail: the briefing text of a scenario mission that is not open yet
 local LOCKED_TEXTS = {}
+-- per trail: the game's mission table its missions are committed to
+local MISSION_TABLES = {}
 
 local currentEntry = memory.currentEntry
 
@@ -108,6 +110,7 @@ local function applyTrail(trailName, result, missions, languageTexts, startInsta
   for index, entry in pairs(result) do
     interface.commitEntry(missions, index, entry, trailName)
   end
+  MISSION_TABLES[trailName] = missions
   REGISTRY[trailName] = result
 end
 
@@ -120,6 +123,9 @@ local function detourSwitchToMenu(showDescription)
     local _, _, trailName, mission = fetchCurrentTrail()
     local missions = REGISTRY[trailName]
     local entry = missions and missions[mission]
+    if entry ~= nil and scenario.prepareBriefing(entry) then
+      interface.commitEntry(MISSION_TABLES[trailName], mission, entry, trailName)
+    end
     if showDescription then
       if entry ~= nil then
         interface.commitTextDescription(scenario.briefingEntry(entry, LOCKED_TEXTS[trailName]))
@@ -475,6 +481,7 @@ return {
       end
     end
     local requested = missionOptions(trailEntries, trailSettings)
+    local briefingGold = false
     if next(trailEntries) ~= nil then
       if requested.production then patches.apply("Trail weapon production", producibility.enable) end
       if requested.recruitment then patches.apply("Trail recruitment", memory.bindRecruitability) end
@@ -501,7 +508,7 @@ return {
         patches.apply("Custom player names and lord type in trail missions", hookPlayerNaming, requested.names)
       end
       if requested.gold or requested.scenarios then
-        startgold.enable(requested.gold, requested.scenarios)
+        briefingGold = startgold.enable(requested.gold, requested.scenarios)
       end
       if requested.mode then patches.apply("Custom starting mode pictures", patches.showStartModeIcons) end
       patches.apply("The team separator in trail briefings", patches.separateBriefingTeams)
@@ -534,7 +541,7 @@ return {
         end
       end
       local _, startInstalled = scenario.enable(function(trailName) return REGISTRY[trailName] end,
-        requested.scenarios, maps, requested.limits)
+        requested.scenarios, maps, requested.limits, briefingGold)
 
       local language = data.version.getGameLanguage() or ""
 
