@@ -179,7 +179,8 @@ local function update(door, furthest, skips)
     end
     item.isOpen, item.won = open and item.open, won
     core.writeByte(door.locks + slot, item.isOpen and 0 or 1)
-    core.writeByte(door.hideWon + slot, (not gameDraws or not inside or pictures[3] ~= nil) and 1 or 0)
+    -- a skipped mission keeps the game's chicken inside the view
+    core.writeByte(door.hideWon + slot, (not inside or not skipped and (not gameDraws or pictures[3] ~= nil)) and 1 or 0)
     core.writeByte(door.hideNext + slot, (not gameDraws or not inside or pictures[2] ~= nil) and 1 or 0)
     item.inView = inside
     if item.isOpen and slot > reach then
