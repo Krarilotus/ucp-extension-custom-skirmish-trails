@@ -156,13 +156,18 @@ local function refresh(trailName, door, now)
 end
 
 ---Works out which doors are open and won, and writes the game's click and marker tables for them.
+---True when mission `slot`'s position lies inside the 800 x 600 view.
+local function inView(door, slot)
+  return patches.inView({ x = core.readInteger(door.positions + slot * 8),
+    y = core.readInteger(door.positions + slot * 8 + 4) })
+end
+
 local function update(door, furthest, skips)
   local r, reach = door.route, furthest
   for index = 1, door.count do
     local slot, item = index - 1, door.list[index]
     local pictures = item.pictures
-    local inView = patches.inView({ x = core.readInteger(door.positions + slot * 8),
-      y = core.readInteger(door.positions + slot * 8 + 4) })
+    local inside = inView(door, slot)
     -- the game's markers follow its furthest mission: right for every mission without a route, and
     -- for the route's chain missions
     local gameDraws = r == nil or not r:needsPictures(slot)
@@ -174,9 +179,9 @@ local function update(door, furthest, skips)
     end
     item.isOpen, item.won = open and item.open, won
     core.writeByte(door.locks + slot, item.isOpen and 0 or 1)
-    core.writeByte(door.hideWon + slot, (not gameDraws or not inView or pictures[3] ~= nil) and 1 or 0)
-    core.writeByte(door.hideNext + slot, (not gameDraws or not inView or pictures[2] ~= nil) and 1 or 0)
-    item.inView = inView
+    core.writeByte(door.hideWon + slot, (not gameDraws or not inside or pictures[3] ~= nil) and 1 or 0)
+    core.writeByte(door.hideNext + slot, (not gameDraws or not inside or pictures[2] ~= nil) and 1 or 0)
+    item.inView = inside
     if item.isOpen and slot > reach then
       reach = slot
     end
@@ -197,8 +202,9 @@ local function onRender(registers)
     if door.seen ~= furthest then
       door.seen = furthest
       for slot = 0, door.count - 1 do
-        core.writeByte(door.hideWon + slot, 0)
-        core.writeByte(door.hideNext + slot, 0)
+        local hide = inView(door, slot) and 0 or 1
+        core.writeByte(door.hideWon + slot, hide)
+        core.writeByte(door.hideNext + slot, hide)
       end
       core.writeByte(door.hideKnight, 0)
       if door.reach ~= nil then
