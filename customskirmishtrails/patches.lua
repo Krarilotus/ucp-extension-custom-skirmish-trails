@@ -164,6 +164,13 @@ patches.DATE_ANCHOR = { x = 690, y = 16 }
 local FINISHED_SITE = { fn = "render", offset = 0xFAD, bytes = "05 3E 02 00 00 50 81 C1 DC 00 00 00" }
 patches.FINISHED_ANCHOR = { x = 220, y = 574 }
 
+-- The hover callback before the click handler draws text 0x100, line 0 or 1, in font 0x12.
+local CHICKEN_HOVER_SITE = { fn = "click", offset = -0x4D,
+  bytes = "05 47 02 00 00 6A 01 81 C1 90 01 00 00 83 3D ? ? ? ? 00 50 51 B9 ? ? ? ? 7E 18 6A 00 68 00 01 00 00" }
+local CHICKEN_HOVER_SIZE = 13
+local CHICKEN_TEXT_MANAGER_OFFSET = 0x17
+patches.CHICKEN_HOVER_ANCHOR = { x = 400, y = 583 }
+
 -- The first trail's marker drawing moves mission 35's flag 30 pixels left at one screen size
 -- ("cmp ebp, 0x22"). With positions of our own that shift is wrong, so it is switched off.
 local FIRST_TRAIL_FLAG_SHIFT_SITES = {
@@ -499,6 +506,24 @@ function patches.placeFinishedLine(trailType)
     ]], { TRAIL_TYPE = trailType, PLACES = places }) })
   end)
   return places
+end
+
+---Returns the chicken hover text's offsets (4-byte x and y per trail, zero at first) and text manager.
+function patches.shiftChickenHover(trailType)
+  local site = siteAddress(CHICKEN_HOVER_SITE, "the chicken hover text")
+  if site == nil then return nil end
+  local textManager = core.readInteger(site + CHICKEN_TEXT_MANAGER_OFFSET)
+  local shifts = core.allocate(24, true)
+  patches.guarded({ { address = site, size = CHICKEN_HOVER_SIZE } }, function()
+    core.insertCode(site, CHICKEN_HOVER_SIZE, { core.AssemblyLambda([[
+      push edx
+      mov edx, dword [TRAIL_TYPE]
+      add eax, dword [edx*8 + SHIFTS + 4]
+      add ecx, dword [edx*8 + SHIFTS]
+      pop edx
+    ]], { TRAIL_TYPE = trailType, SHIFTS = shifts }) }, nil, "after")
+  end)
+  return shifts, textManager
 end
 
 ---Preflights and applies the count and button layout together.

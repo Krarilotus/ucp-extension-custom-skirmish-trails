@@ -190,13 +190,14 @@ for this trail; without one the game's place stays:
 | `title` | where the mission number starts; its name and the year line below move with it | (10, 16) |
 | `date` | where the month ends (the year follows it), and the date's top | (690, 16) |
 | `finished` | the centre of the "trail finished" line | (220, 574) |
-| `chicken` | the chicken's top left corner (its number moves with it) | (363, 425) |
+| `chicken` | the chicken's top left corner (its number and hover text move with it) | (363, 425) |
 | `back` | the back button's top left corner | (500, 470) |
 | `next` | the next button's top left corner | (620, 470) |
 | `skirmish_masters` | the Skirmish Masters button's top left corner | (665, 425) |
 
-The buttons keep their clicks wherever they are. The text shown while the mouse is over the chicken
-stays at the bottom of the view.
+The buttons keep their clicks wherever they are. On large and small screens, the hover text is
+centred 37 pixels to the right of the chicken's placed top left corner and drawn 158 pixels below
+it. The position is adjusted at the screen edges to keep the text visible.
 
 **Small screens.** At a screen smaller than 1024 x 768 the game shows only the 800 x 600 view. With
 `trail_background_small` (the background scaled to 800 x 600, a picture as for `trail_background`)

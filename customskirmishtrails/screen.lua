@@ -5,6 +5,7 @@
 
 local markers = require("customskirmishtrails.markers")
 local memory = require("customskirmishtrails.memory")
+local menutext = require("customskirmishtrails.menutext")
 local patches = require("customskirmishtrails.patches")
 local visuals = require("customskirmishtrails.visuals")
 
@@ -24,10 +25,24 @@ local BUTTONS = { chicken = { 185, 185 }, back = { 180, 180 }, next = { 180, 180
 
 -- trailName -> { label, positions, halves, layout, small, positionTable, boxes, shifts }
 local trails = {}
-local native = nil -- { origin, menu, finished }
+local native = nil
 
 local function scaled(point)
   return { x = math.floor((point.x + OFFSET.x) * SCALE + 0.5), y = math.floor((point.y + OFFSET.y) * SCALE + 0.5) }
+end
+
+local function placeChickenHover(trailName, point, origin)
+  local anchor, chicken = patches.CHICKEN_HOVER_ANCHOR, native.menu.chicken
+  local texts = modules.textResourceModifier
+  local skip = menutext.measure(native.chickenText, texts:GetText(0x100, 0) or "", 0x12)
+  local noSkips = menutext.measure(native.chickenText, texts:GetText(0x100, 1) or "", 0x12)
+  local half = math.min(400 + origin.x, math.max(skip, noSkips) // 2 + 1)
+  local x = math.max(half - origin.x, math.min(point.x + anchor.x - chicken.x, 800 + origin.x - half))
+  -- Keep the game's clearance under this font on an 800 x 600 screen.
+  local y = math.min(point.y + anchor.y - chicken.y, anchor.y + origin.y)
+  local shifts = native.chickenHover + 8 * patches.TRAIL_INDEX[trailName]
+  core.writeInteger(shifts, x - anchor.x)
+  core.writeInteger(shifts + 4, y - anchor.y)
 end
 
 ---Lays out `trail` (an entry of trails) on a screen whose trail view sits at `origin`; true when it
@@ -80,6 +95,9 @@ local function apply(trailName, trail, origin)
     local item = native.menu[name]
     local point = place(layout[name], item, size)
     patches.placeMenuItem(item, point.x, point.y)
+    if name == "chicken" and layout.chicken ~= nil and native.chickenHover ~= nil then
+      placeChickenHover(trailName, point, origin)
+    end
   end
   if trail.shifts ~= nil then
     local title = place(layout.title, patches.TITLE_ANCHOR)
@@ -131,6 +149,7 @@ function screen.install(layouts)
   native = { origin = patches.viewOrigin(), menu = patches.trailMenu() }
   if native.origin == nil or native.menu == nil then return false end
 
+  local moveFinished, moveChicken
   for trailName, trail in pairs(layouts) do
     if trail.positions ~= nil and not patches.apply(trail.label .. " trail door click area", function()
       trail.positionTable, trail.boxes = patches.positionTable(trailName), patches.ownClickBoxes(trailName)
@@ -144,16 +163,22 @@ function screen.install(layouts)
         return trail.shifts ~= nil
       end)
     end
+    moveFinished = moveFinished or trail.layout.finished ~= nil
+    moveChicken = moveChicken or trail.layout.chicken ~= nil
     trails[trailName] = trail
   end
-  for _, trail in pairs(layouts) do
-    if trail.layout.finished ~= nil then
-      patches.apply("Trail finished line layout", function()
-        native.finished = patches.placeFinishedLine(memory.CURRENT_TRAIL_TYPE)
-        return native.finished ~= nil
-      end)
-      break
-    end
+  if moveFinished then
+    patches.apply("Trail finished line layout", function()
+      native.finished = patches.placeFinishedLine(memory.CURRENT_TRAIL_TYPE)
+      return native.finished ~= nil
+    end)
+  end
+  if moveChicken then
+    patches.apply("Trail chicken hover text layout", function()
+      if modules.textResourceModifier.GetText == nil or not menutext.bindMeasure() then return false end
+      native.chickenHover, native.chickenText = patches.shiftChickenHover(memory.CURRENT_TRAIL_TYPE)
+      return native.chickenHover ~= nil
+    end)
   end
 
   core.detourCode(function(registers)
