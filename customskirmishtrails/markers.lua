@@ -95,7 +95,9 @@ local CLICK_STUB = [[
   mov dword [SELECTED_MISSION], edx
 ]]
 
-local native = nil -- { render, sheet, screen, draw, mouse, detoured } once found
+local native = nil -- { render, sheet, screen, draw, mouse } once found
+local detoured = false -- the trail screen's draw calls onRender
+local frameCallback = nil
 -- trailName -> { gm, smallGm, small, halves, count, pictures, locks, hideWon, hideNext, hideKnight, selected,
 --   positions, furthest, scores, route, reach, list, day, nextDay, seen, skips, version }
 local doors = {}
@@ -193,6 +195,9 @@ local function update(door, furthest, skips)
 end
 
 local function onRender(registers)
+  if frameCallback ~= nil then
+    frameCallback()
+  end
   local trailName = memory.TRAIL_TYPES[registers.EDX]
   local door = trailName and doors[trailName]
   if door == nil then
@@ -344,11 +349,11 @@ function markers.install(trailName, sheetPath, count, r, smallSheetPath)
   for _, knight in ipairs(knights) do
     table.insert(patched, { address = knight, size = 5 })
   end
-  if not native.detoured then
+  if not detoured then
     table.insert(patched, { address = native.render, size = RENDER_SIZE })
   end
   local ok, err = pcall(patches.guarded, patched, function()
-    if not native.detoured then
+    if not detoured then
       core.detourCode(onRender, native.render, RENDER_SIZE)
     end
     -- cmp byte [hide], 0 / je draw / ret: the game draws its marker only where hide is 0
@@ -380,7 +385,7 @@ function markers.install(trailName, sheetPath, count, r, smallSheetPath)
     log(WARNING, "door pictures are switched off: " .. tostring(err))
     return
   end
-  native.detoured = true
+  detoured = true
   local door = {
     count = count, pictures = sheet.pictures, locks = locks, hideWon = tables.hideWon, hideNext = tables.hideNext,
     hideKnight = tables.hideKnight, selected = selected, halves = {}, small = false,
@@ -400,6 +405,17 @@ function markers.install(trailName, sheetPath, count, r, smallSheetPath)
   end)
   log(INFO, string.format("%s door pictures from %s", trailName, sheetPath))
   return true
+end
+
+---Calls `callback` each time the trail screen is drawn; false when the draw's code is not found.
+function markers.onFrame(callback)
+  if not detoured then
+    local render = patches.siteAddress(RENDER_SITE, "the trail screen's draw")
+    if render == nil then return false end
+    core.detourCode(onRender, render, RENDER_SIZE)
+    detoured = true
+  end
+  frameCallback = callback
 end
 
 ---True when `trailName`'s doors have their pictures for small screens.

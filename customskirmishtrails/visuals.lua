@@ -1,6 +1,6 @@
 -- Trail visuals and texts from the trail settings file: the trail's button in the skirmish
 -- menu (idle and highlighted picture), the trail screen's background (and its 800 x 600 version for
--- small screens) and buttons, and the trail's title and summary under the button.
+-- small screens) and buttons, the chicken's animation, and the trail's title and summary under the button.
 
 local tgx = require("customskirmishtrails.tgx")
 local cst_io = require("customskirmishtrails.io")
@@ -47,9 +47,12 @@ local backgrounds = {}
 local smallBackgrounds = {}
 local smallScreen = false -- the trail screen shown has its small picture
 local overrideRegistered = false
-local screenPictures = {} -- trailName -> { { gm, frame, path }, ... }
+local screenPictures = {} -- trailName -> { { gm, frame, paths, resources, shown }, ... }
 local shownPictures = {}  -- the pictures set for the trail screen shown
 local shownTrail = nil
+local frameTimes = {} -- trailName -> seconds each picture of a chicken list shows
+local animated = {}   -- the shown pictures with more than one frame
+local frameTime, nextFrame = 0, 0
 local loaded = {} -- path -> resource, or false when the picture cannot be loaded
 
 local pictureFailures = {}
@@ -108,6 +111,21 @@ local function setFrame(gmId, frame, path)
   return true
 end
 
+---True when every frame of `picture` is loaded (its resources), on the first call.
+local function loadFrames(picture)
+  if picture.resources ~= nil then
+    return true
+  end
+  picture.resources = {}
+  for index, path in ipairs(picture.paths) do
+    picture.resources[index] = loadImage(path)
+    if picture.resources[index] == nil then
+      return false
+    end
+  end
+  return true
+end
+
 ---Gives the trail screen's buttons the pictures of `trailName` (nil: no trail screen) and the
 ---game's pictures back where it has none.
 local function showScreenPictures(trailName)
@@ -117,14 +135,40 @@ local function showScreenPictures(trailName)
   for _, picture in ipairs(shownPictures) do
     pcall(function() modules.gmResourceModifier:SetGm(picture.gm, picture.frame, -1, -1) end)
   end
-  shownPictures, shownTrail = {}, trailName
+  shownPictures, shownTrail, animated = {}, trailName, {}
   for _, picture in ipairs(trailName and screenPictures[trailName] or {}) do
-    if not picture.failed and setFrame(picture.gm, picture.frame, picture.path) then
+    if not picture.failed and loadFrames(picture) and setFrame(picture.gm, picture.frame, picture.paths[1]) then
       table.insert(shownPictures, picture)
+      if #picture.resources > 1 then
+        picture.shown = 1
+        table.insert(animated, picture)
+      end
     else
       reportPictureFailure(trailName, "screen button artwork")
       picture.failed = true
     end
+  end
+  if #animated > 0 then
+    frameTime = frameTimes[trailName]
+    nextFrame = os.clock() + frameTime
+  end
+end
+
+---Shows the next frame of the chicken's lists once it is due. Called each time the trail screen is
+---drawn; os.clock counts wall-clock seconds in the game's runtime library.
+function visuals.tick()
+  if #animated == 0 then
+    return
+  end
+  local now = os.clock()
+  if now < nextFrame then
+    return
+  end
+  nextFrame = now + frameTime
+  local modifier = modules.gmResourceModifier
+  for _, picture in ipairs(animated) do
+    picture.shown = picture.shown % #picture.resources + 1
+    pcall(modifier.SetGm, modifier, picture.gm, picture.frame, picture.resources[picture.shown], 0)
   end
 end
 
@@ -138,6 +182,11 @@ end
 ---True when a trail has pictures of its own for the trail screen's buttons.
 function visuals.hasScreenPictures()
   return next(screenPictures) ~= nil
+end
+
+---True when a trail's chicken has a list of more than one picture.
+function visuals.hasAnimation()
+  return next(frameTimes) ~= nil
 end
 
 ---True when `trailName` has its background for small screens.
@@ -218,7 +267,11 @@ function visuals.applyVisuals(trailName, trailVisuals)
     for offset, state in ipairs({ "Idle", "Highlighted" }) do
       local path = trailVisuals[name .. state]
       if path ~= nil then
-        table.insert(pictures, { gm = button.gm, frame = button.frame + offset - 1, path = path })
+        local paths = type(path) == "table" and path or { path }
+        table.insert(pictures, { gm = button.gm, frame = button.frame + offset - 1, paths = paths })
+        if #paths > 1 then
+          frameTimes[trailName] = (trailVisuals.chickenFrameTime or 100) / 1000
+        end
       end
     end
   end

@@ -194,6 +194,9 @@ function screen.install(layouts)
     onOpen(opening and memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)] or nil)
     return registers
   end, site, 5)
+  if visuals.hasAnimation() then
+    patches.apply("Trail chicken animation", markers.onFrame, visuals.tick)
+  end
 end
 
 return screen

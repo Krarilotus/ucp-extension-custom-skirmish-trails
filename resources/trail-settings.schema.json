@@ -11,6 +11,12 @@
         { "const": "unlimited" }
       ]
     },
+    "chickenPictures": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      ]
+    },
     "screenPoint": {
       "description": "A point on the trail screen, in pixels of its 800 x 600 view, which sits at (112, 84) on the 1024 x 768 background; anywhere on the background.",
       "type": "object",
@@ -116,12 +122,17 @@
           "type": "string"
         },
         "chicken_idle": {
-          "description": "Picture path for the trail screen's chicken at rest (185 x 185); omission keeps the game's.",
-          "type": "string"
+          "description": "Picture path for the trail screen's chicken at rest (185 x 185), or a list of them shown in a loop; omission keeps the game's.",
+          "$ref": "#/definitions/chickenPictures"
         },
         "chicken_highlighted": {
-          "description": "Picture path for the trail screen's chicken under the mouse (185 x 185); omission keeps the game's.",
-          "type": "string"
+          "description": "Picture path for the trail screen's chicken under the mouse (185 x 185), or a list of them shown in a loop; omission keeps the game's.",
+          "$ref": "#/definitions/chickenPictures"
+        },
+        "chicken_frame_time": {
+          "description": "Milliseconds each picture of a chicken list shows; 100 when omitted.",
+          "type": "integer",
+          "minimum": 1
         },
         "skirmish_masters_idle": {
           "description": "Picture path for the trail screen's Skirmish Masters button at rest (96 x 88); omission keeps the game's.",

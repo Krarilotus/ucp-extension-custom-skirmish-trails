@@ -382,10 +382,32 @@ function settings.load(path, trailName, jsonSource)
                               next_idle = "nextIdle", next_highlighted = "nextHighlighted",
                               trail_background_small = "smallBackground", mission_icons_small = "smallIconSheet" }) do
     local value = visuals and visuals[jsonKey]
-    if nonEmptyString(value) then
+    -- the chicken's pictures may be a list: the frames of its animation
+    local frames = key:match("^chicken") and getmetatable(value) == array and {} or nil
+    for index, entry in ipairs(frames and value or {}) do
+      if not nonEmptyString(entry) then
+        report(path, ERROR, "trail_visuals.%s entry %d must be a picture path", jsonKey, index)
+        frames = {}
+        break
+      end
+      frames[index] = settings.resolveRelative(directory, entry)
+    end
+    if frames ~= nil then
+      result.visuals[key] = #frames > 0 and frames or nil
+    elseif nonEmptyString(value) then
       result.visuals[key] = settings.resolveRelative(directory, value)
     elseif value ~= nil and type(value) ~= "string" then
       report(path, ERROR, "trail_visuals.%s must be a string", jsonKey)
+    end
+  end
+  local frameTime = visuals and visuals.chicken_frame_time
+  if frameTime ~= nil then
+    local milliseconds = integer(frameTime)
+    if milliseconds ~= nil and milliseconds >= 1 then
+      result.visuals.chickenFrameTime = milliseconds
+    else
+      invalid(path, type(frameTime) == "number" and WARNING or ERROR,
+        "trail_visuals.chicken_frame_time must be a whole number of milliseconds from 1")
     end
   end
   local pictures = result.visuals
