@@ -406,6 +406,7 @@ return {
       end
     end
 
+    local laidOut = false
     for _, trail in ipairs(TRAILS) do
       local settings = trailSettings[trail.name]
       missionCounts[trail.name] = patches.VANILLA_COUNT[trail.name]
@@ -425,6 +426,7 @@ return {
           local applied, missionTable = patches.apply(trail.type .. " trail mission layout",
             patches.setMissionLayout, trail.name, settings.positions, missionTables[trail.name])
           if applied then
+            laidOut = true
             missionCounts[trail.name] = #settings.positions
             if type(missionTable) == "number" then missionTables[trail.name] = missionTable end
           end
@@ -472,6 +474,9 @@ return {
           interface.setAiAliases(trail.name, settings.aiMapping)
         end
       end
+    end
+    if laidOut then
+      patches.apply("Clicking missions at the bottom of the trail screen", patches.clickWholeTrailView)
     end
     patches.apply("Custom trail start dates", patches.setStartDates, startDates)
 

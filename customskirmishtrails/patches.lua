@@ -106,6 +106,14 @@ local POSITION_SITES = {
   extremeTrail = { fn = "click", offset = 0x294, bytes = "8B 04 D5 ? ? ? ?" },
 }
 
+-- The trail screen's menu items (0x50 bytes each: type, x, y, width, height, handler, parameter)
+-- start with one naming the click handler. The item that passes clicks on the trail view to it
+-- (parameter 1) covers 800 x 550 of the 800 x 600 view; missions lower down never get a click.
+local MENU_HEADER = "00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 %02X %02X %02X %02X"
+local MAP_ITEM = { offset = 0x190, bytes = "03 00 00 02 00 00 00 00 00 00 00 00 20 03 00 00 26 02 00 00 00 00 00 00 01 00 00 00" }
+local MAP_ITEM_HEIGHT = 0x10
+local TRAIL_VIEW_HEIGHT = 600
+
 -- The first trail's marker drawing moves mission 35's flag 30 pixels left at one screen size
 -- ("cmp ebp, 0x22"). With positions of our own that shift is wrong, so it is switched off.
 local FIRST_TRAIL_FLAG_SHIFT_SITES = {
@@ -330,6 +338,15 @@ function patches.positionTable(trailName)
     return nil
   end
   return core.readInteger(address + 3)
+end
+
+---Lets the whole 800 x 600 trail view take mission clicks, as far down as a mission's position
+---can be.
+function patches.clickWholeTrailView()
+  local click = locate("click")
+  local header = click and patches.find(MENU_HEADER:format(table.unpack(core.itob(click))))
+  if header == nil or not matches(header + MAP_ITEM.offset, MAP_ITEM.bytes) then return false end
+  core.writeInteger(header + MAP_ITEM.offset + MAP_ITEM_HEIGHT, TRAIL_VIEW_HEIGHT)
 end
 
 ---Preflights and applies the count and button layout together.
