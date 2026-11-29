@@ -203,6 +203,13 @@ local DATES_WARCHEST_SITE = { fn = "dates", offset = 0x1D, bytes = "B8 F8 34 00 
 local DATES_EXTREME_SITE = { fn = "dates", offset = 0x38, bytes = "89 81 D8 22 00 00" }
 local VANILLA_START_MONTHS = { firstEditionTrail = 13200, warchestTrail = 13560, extremeTrail = 13560 }
 patches.VANILLA_START_MONTHS = VANILLA_START_MONTHS
+-- The same function adds 1200 months (mov ebx, 1200) to a trail's date for each mission a chicken
+-- skipped; each trail's part starts with "lea eax, [ecx + scores]".
+local CHICKEN_MONTHS_SITES = {
+  firstEditionTrail = { fn = "dates", offset = 0x52, bytes = "8D 81 FC 1D 00 00" },
+  warchestTrail = { fn = "dates", offset = 0x1B8, bytes = "8D 81 A4 1F 00 00" },
+  extremeTrail = { fn = "dates", offset = 0x356, bytes = "8D 81 48 21 00 00" },
+}
 -- A win stores the months the mission took: "sub eax, [missionStart]" (the date now minus the
 -- mission's trail date), then "mov reg, [row*4 + monthsTaken]".
 local MONTHS_TAKEN_SITES = {
@@ -662,6 +669,25 @@ function patches.setStartDates(dates)
   end
   log(INFO, string.format("trails start in %s, %s and %s",
     date(months.firstEditionTrail), date(months.warchestTrail), date(months.extremeTrail)))
+end
+
+---Sets the months a chicken adds to the date of each trail in `months` (trailName -> months).
+function patches.setChickenMonths(months)
+  local sites = {}
+  for trailName in pairs(months) do
+    sites[trailName] = siteAddress(CHICKEN_MONTHS_SITES[trailName], trailName .. " chicken months")
+    if sites[trailName] == nil then return false end
+  end
+  local patched = {}
+  for _, address in pairs(sites) do
+    table.insert(patched, { address = address, size = 6 })
+  end
+  patches.guarded(patched, function()
+    for trailName, address in pairs(sites) do
+      core.insertCode(address, 6, { core.AssemblyLambda("mov ebx, MONTHS", { MONTHS = months[trailName] }) },
+        nil, "after")
+    end
+  end)
 end
 
 -- Player names ---------------------------------------------------------------------------

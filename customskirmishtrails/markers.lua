@@ -4,9 +4,11 @@
 -- trail reaches it, and, with an available picture, its date has come and its map is installed;
 -- available after that, and hover in its place while the mouse is over the door; a won mission
 -- draws its won picture over it. A door with an available picture has no marker of the selected
--- mission on it. For a state without a picture the game draws its own marker, so a mission without
+-- mission on it; trail_visuals.selected_icons, pictures of the sheet, play there in a loop instead.
+-- For a state without a picture the game draws its own marker, so a mission without
 -- icon looks as it does without a sheet, except outside the 800 x 600 view, where the game's markers
--- aren't drawn. A picture that would leave the screen at its left or right edge is not drawn. The game's chicken stays. A mission of the trail's route
+-- aren't drawn. A picture that would leave the screen at its left or right edge is not drawn. The game's
+-- chicken stays; outside the view Trails draws it with the game's picture and position. A mission of the trail's route
 -- (route.lua) that the game's furthest mission doesn't describe (a side mission, a parallel path)
 -- is reached and won by the route and drawn only by its own pictures.
 --
@@ -25,7 +27,8 @@ local STATES = { "locked", "available", "won", "hover" }
 local SKIPPED = -1200 -- the score of a mission a chicken skipped
 
 -- test edx, edx / mov [esp+14h], 0: the trail is in EDX, and ECX / EAX hold the trail screen's origin
--- ((width - 800) / 2, (height - 600) / 2), from which the click test measures a mission's position
+-- ((width - 800) / 2, (height - 600) / 2), from which the click test measures a mission's position;
+-- ESI / EDI hold the origin of the game's markers
 local RENDER_SITE = { fn = "render", offset = 0x125, bytes = "85 D2 C7 44 24 14 00 00 00 00" }
 local PICTURE = 100 -- the sheet's pictures are 100 x 100
 -- the click test takes a mission within 10 pixels of its position; with door pictures, within 30
@@ -36,6 +39,18 @@ local MOUSE_SITE = { fn = "click", offset = 0x1C9, bytes = "8B 35 ? ? ? ? 2B 35 
 local RENDER_SIZE = 10
 -- the Warchest's next-mission marker: push sheet / mov ecx, screen / call draw (thiscall: sheet, picture, x, y)
 local DRAW_SITE = { fn = "render", offset = 0x88F, bytes = "68 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ?" }
+-- the first trail's chicken on a skipped mission: "mov ecx, [eax + table]" (eax: the mission times 16),
+-- the table of 16 bytes per mission that all three trails read (sheet, picture, x and y from the
+-- marker's position), then "mov [drawMode], 0 / mov [drawSheet], ecx", which the draw of an
+-- animation sheet reads
+local SKIPPED_SITE = { fn = "render", offset = 0x2A3, bytes = "8B 88 ? ? ? ?" }
+local SKIPPED_STATE_SITE = { fn = "render", offset = 0x2C3, bytes = "C7 05 ? ? ? ? 00 00 00 00 89 0D ? ? ? ?" }
+-- in the draw: "mov eax, [esi*4 + firstFrames]" (a sheet's first picture) and "movsx eax, word [eax +
+-- frames]" (a picture's width, 16 bytes per picture)
+local DRAW_FRAMES = {
+  first = { offset = 0x9, bytes = "8B 04 B5 ? ? ? ?" },
+  widths = { offset = 0x6C, bytes = "0F BF 80 ? ? ? ?" },
+}
 
 -- furthest: "cmp [furthest], ebp" before the marker loop. scores: "cmp [ebp*4 + scores], -1200".
 -- hit: "mov [selected], edx" when a click hits a mission; miss: "add edx, ebp", the next mission.
@@ -95,11 +110,11 @@ local CLICK_STUB = [[
   mov dword [SELECTED_MISSION], edx
 ]]
 
-local native = nil -- { render, sheet, screen, draw, mouse } once found
+local native = nil -- { render, sheet, screen, draw, mouse, skipped } once found
 local detoured = false -- the trail screen's draw calls onRender
 local frameCallback = nil
 -- trailName -> { gm, smallGm, small, halves, count, pictures, locks, hideWon, hideNext, hideKnight, selected,
---   positions, furthest, scores, route, reach, list, day, nextDay, seen, skips, version }
+--   selectedIcons, positions, furthest, scores, route, reach, list, day, nextDay, seen, skips, version }
 local doors = {}
 
 local function siteOf(site)
@@ -109,15 +124,43 @@ end
 local function resolveNative()
   if native == nil then
     local render, drawSite, mouse = siteOf(RENDER_SITE), siteOf(DRAW_SITE), siteOf(MOUSE_SITE)
+    local draw = drawSite and (drawSite + 15 + core.readInteger(drawSite + 11)) & 0xFFFFFFFF
     native = render ~= nil and drawSite ~= nil and mouse ~= nil and {
       render = render,
       sheet = core.readInteger(drawSite + 1),
       screen = core.readInteger(drawSite + 6),
-      draw = core.exposeCode((drawSite + 15 + core.readInteger(drawSite + 11)) & 0xFFFFFFFF, 5, 1),
+      draw = core.exposeCode(draw, 5, 1),
       mouse = { x = core.readInteger(mouse + 2), y = core.readInteger(mouse + 15) },
     } or false
+    local skipped, state = siteOf(SKIPPED_SITE), siteOf(SKIPPED_STATE_SITE)
+    local first, widths = DRAW_FRAMES.first, DRAW_FRAMES.widths
+    if native and skipped and state and patches.matches(draw + first.offset, first.bytes)
+        and patches.matches(draw + widths.offset, widths.bytes) then
+      native.skipped = {
+        table = core.readInteger(skipped + 2), mode = core.readInteger(state + 2), sheet = core.readInteger(state + 12),
+        first = core.readInteger(draw + first.offset + 3), widths = core.readInteger(draw + widths.offset + 3),
+      }
+    elseif native then
+      log(ERROR, "Trail chicken on doors outside the 800 x 600 view is off.")
+    end
   end
   return native or nil
+end
+
+---Draws the game's chicken of skipped mission `slot` at `px`, `py` (its position) from the markers'
+---origin `ox`, `oy`, as the game draws it inside the view; not when it would leave the screen's `width`.
+local function drawSkipped(slot, px, py, ox, oy, width)
+  local skipped = native.skipped
+  local entry = skipped.table + slot * 16
+  local sheet, picture = core.readInteger(entry), core.readInteger(entry + 4)
+  local x = px + ox + core.readInteger(entry + 8)
+  local y = py + oy + core.readInteger(entry + 12)
+  local frame = core.readInteger(skipped.first + sheet * 4) + picture - 1
+  if x >= 0 and x + (core.readSmallInteger(skipped.widths + frame * 16) & 0xFFFF) <= width then
+    core.writeInteger(skipped.mode, 0)
+    core.writeInteger(skipped.sheet, sheet)
+    native.draw(native.screen, sheet, picture, x, y)
+  end
 end
 
 ---The icon sheet's pictures of `entry` ({ locked, available, won, hover }, each nil when left out or
@@ -236,7 +279,8 @@ local function onRender(registers)
     door.seen, door.skips, door.version = furthest, skips, version
     update(door, furthest, skips)
   end
-  local selected = door.list[core.readInteger(door.selected) + 1]
+  local selectedSlot = core.readInteger(door.selected)
+  local selected = door.list[selectedSlot + 1]
   core.writeByte(door.hideKnight, selected ~= nil and (selected.pictures[2] ~= nil or not selected.inView) and 1 or 0)
   -- ECX / EAX: the view's origin on the screen
   local mouseX = core.readInteger(native.mouse.x) - registers.ECX
@@ -265,6 +309,19 @@ local function onRender(registers)
         native.draw(native.screen, gm, pictures[3] + 1, x, y)
       end
     end
+    -- the game draws the chicken of a skipped mission before its furthest one, but not outside the view
+    if native.skipped and skips & (1 << slot) ~= 0 and not item.inView and slot < furthest and index < door.count then
+      drawSkipped(slot, px, py, registers.ESI, registers.EDI, width)
+    end
+  end
+  local icons = door.selectedIcons
+  if icons and selected ~= nil and selected.pictures[2] ~= nil then
+    local x = core.readInteger(door.positions + selectedSlot * 8) + registers.ECX - PICTURE // 2
+    local y = core.readInteger(door.positions + selectedSlot * 8 + 4) + registers.EAX - PICTURE // 2
+    if x >= 0 and x + PICTURE <= width then
+      local picture = icons.pictures[math.floor(os.clock() / icons.frameTime) % #icons.pictures + 1]
+      native.draw(native.screen, gm, picture + 1, x, y)
+    end
   end
   return registers
 end
@@ -291,9 +348,10 @@ end
 ---Reserves `sheetPath` (a .gm1 file of the type of skirmish_trail_icons.gm1) for `trailName`, which
 ---has `count` missions, and takes over its markers and clicks. With `r` (route.lua), the missions
 ---off the trail's order are drawn and clicked by their own state. `smallSheetPath` has the same
----pictures for screens smaller than the trail's background. Call while extensions are enabled.
+---pictures for screens smaller than the trail's background. `selected` ({ pictures, frameTime in
+---milliseconds }) is the marker of the selected door. Call while extensions are enabled.
 ---True when the doors are taken over.
-function markers.install(trailName, sheetPath, count, r, smallSheetPath)
+function markers.install(trailName, sheetPath, count, r, smallSheetPath, selected)
   local sites = SITES[trailName]
   local furthest, scores = siteOf(sites.furthest), siteOf(sites.scores)
   local hit, miss, nextRow = siteOf(sites.hit), siteOf(sites.miss), siteOf(sites.nextRow)
@@ -333,12 +391,21 @@ function markers.install(trailName, sheetPath, count, r, smallSheetPath)
     end
   end
 
+  for _, picture in ipairs(selected and selected.pictures or {}) do
+    if math.tointeger(picture) == nil or picture < 0 or picture >= sheet.pictures then
+      log(WARNING, string.format("%s: selected_icons %s is not a picture 0 to %d of the icon sheet; "
+        .. "the selected door's marker is off", trailName, tostring(picture), sheet.pictures - 1))
+      selected = nil
+      break
+    end
+  end
+
   local locks = core.allocate(patches.CAPACITY[trailName], true)
   local tables = { hideWon = core.allocate(patches.CAPACITY[trailName], true),
     hideNext = core.allocate(patches.CAPACITY[trailName], true), hideKnight = core.allocate(1, true) }
   local reach = bound and core.allocate(4, true)
   local hitSize = 6
-  local selected = core.readInteger(hit + 2)
+  local selectedMission = core.readInteger(hit + 2)
   local patched = { { address = hit, size = hitSize } }
   if bound then
     table.insert(patched, { address = bound, size = 6 })
@@ -373,7 +440,7 @@ function markers.install(trailName, sheetPath, count, r, smallSheetPath)
       gate(knight, "HIDE_TABLE", tables.hideKnight, FLAG_ARGUMENT_BYTES[index])
     end
     core.insertCode(hit, hitSize, { core.AssemblyLambda(CLICK_STUB, {
-      LOCK_TABLE = locks, MISS = miss, SELECTED_MISSION = selected,
+      LOCK_TABLE = locks, MISS = miss, SELECTED_MISSION = selectedMission,
     }) })
     if bound then
       -- mov ebx, [reach]: the last mission that can be clicked, side missions included
@@ -388,7 +455,8 @@ function markers.install(trailName, sheetPath, count, r, smallSheetPath)
   detoured = true
   local door = {
     count = count, pictures = sheet.pictures, locks = locks, hideWon = tables.hideWon, hideNext = tables.hideNext,
-    hideKnight = tables.hideKnight, selected = selected, halves = {}, small = false,
+    hideKnight = tables.hideKnight, selected = selectedMission, halves = {}, small = false,
+    selectedIcons = selected and { pictures = selected.pictures, frameTime = selected.frameTime / 1000 },
     positions = positions, route = r, reach = reach or nil,
     furthest = core.readInteger(furthest + 2), scores = core.readInteger(scores + 3),
   }

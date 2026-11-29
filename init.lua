@@ -381,6 +381,7 @@ return {
     local routes = {}
     local missionCounts = {}
     local startDates = {}
+    local chickenMonths = {}
     for _, trail in ipairs(TRAILS) do
       local okSource, settings, entries, sourcePath = pcall(readTrailSource, config, trail)
       if not okSource then
@@ -454,6 +455,7 @@ return {
         local year = settings.startingYear
           or settings.startingMonth and patches.VANILLA_START_MONTHS[trail.name] // 12
         startDates[trail.name] = year and year * 12 + (settings.startingMonth or 1) - 1
+        chickenMonths[trail.name] = settings.chickenMonths
         if settings.id ~= nil then
           patches.apply(trail.type .. " trail progress", function()
             if memory.bindProgress(trail.name) == nil then return false end
@@ -469,8 +471,10 @@ return {
         routes[trail.name] = sides
         local pictures = false
         if settings.visuals.iconSheet ~= nil then
+          local selected = settings.visuals.selectedIcons
           local okMarkers, installed = pcall(markers.install, trail.name, settings.visuals.iconSheet,
-            missionCounts[trail.name], sides, settings.visuals.smallIconSheet)
+            missionCounts[trail.name], sides, settings.visuals.smallIconSheet,
+            selected and { pictures = selected, frameTime = settings.visuals.selectedFrameTime or 100 })
           if not okMarkers then
             log(WARNING, tostring(installed))
           end
@@ -500,6 +504,9 @@ return {
     end
     patches.apply("Trail screen layout", screen.install, layouts)
     patches.apply("Custom trail start dates", patches.setStartDates, startDates)
+    if next(chickenMonths) ~= nil then
+      patches.apply("Custom trail chicken months", patches.setChickenMonths, chickenMonths)
+    end
 
     for trailName, entries in pairs(trailEntries) do
       for index = #entries, missionCounts[trailName] + 1, -1 do

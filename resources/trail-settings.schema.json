@@ -93,6 +93,12 @@
       "minimum": 1,
       "maximum": 12
     },
+    "chicken_months": {
+      "description": "Months a chicken adds to the trail's date for each mission it skips; the game adds 1200 (100 years).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 12000
+    },
     "trail_visuals": {
       "description": "Pictures that replace the game's own for this trail.",
       "type": "object",
@@ -131,6 +137,17 @@
         },
         "chicken_frame_time": {
           "description": "Milliseconds each picture of a chicken list shows; 100 when omitted.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "selected_icons": {
+          "description": "Picture numbers of mission_icons (the same in mission_icons_small) shown in a loop over the selected door when it has an available picture; omission shows no marker there.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "selected_frame_time": {
+          "description": "Milliseconds each picture of selected_icons shows; 100 when omitted.",
           "type": "integer",
           "minimum": 1
         },

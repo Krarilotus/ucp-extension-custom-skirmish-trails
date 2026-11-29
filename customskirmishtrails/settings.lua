@@ -366,6 +366,15 @@ function settings.load(path, trailName, jsonSource)
       result.startingMonth = month
     end
   end
+  if data.chicken_months ~= nil then
+    local months = integer(data.chicken_months)
+    if months == nil or months < 0 or months > 12000 then
+      invalid(path, type(data.chicken_months) == "number" and WARNING or ERROR,
+        "chicken_months must be a whole number of months from 0 to 12000")
+    else
+      result.chickenMonths = months
+    end
+  end
 
   local visuals = data.trail_visuals
   if visuals ~= nil and getmetatable(visuals) ~= object then
@@ -400,14 +409,33 @@ function settings.load(path, trailName, jsonSource)
       report(path, ERROR, "trail_visuals.%s must be a string", jsonKey)
     end
   end
-  local frameTime = visuals and visuals.chicken_frame_time
-  if frameTime ~= nil then
-    local milliseconds = integer(frameTime)
-    if milliseconds ~= nil and milliseconds >= 1 then
-      result.visuals.chickenFrameTime = milliseconds
+  for jsonKey, key in pairs({ chicken_frame_time = "chickenFrameTime", selected_frame_time = "selectedFrameTime" }) do
+    local frameTime = visuals and visuals[jsonKey]
+    if frameTime ~= nil then
+      local milliseconds = integer(frameTime)
+      if milliseconds ~= nil and milliseconds >= 1 then
+        result.visuals[key] = milliseconds
+      else
+        invalid(path, type(frameTime) == "number" and WARNING or ERROR,
+          "trail_visuals.%s must be a whole number of milliseconds from 1", jsonKey)
+      end
+    end
+  end
+  -- the selected door's marker: picture numbers of mission_icons, checked against the sheet by markers.lua
+  local selected = visuals and visuals.selected_icons
+  if selected ~= nil then
+    local numbers = getmetatable(selected) == array and #selected > 0 and {} or nil
+    for index, number in ipairs(numbers and selected or {}) do
+      if type(number) ~= "number" then
+        numbers = nil
+        break
+      end
+      numbers[index] = number
+    end
+    if numbers ~= nil then
+      result.visuals.selectedIcons = numbers
     else
-      invalid(path, type(frameTime) == "number" and WARNING or ERROR,
-        "trail_visuals.chicken_frame_time must be a whole number of milliseconds from 1")
+      report(path, ERROR, "trail_visuals.selected_icons must be a list of picture numbers")
     end
   end
   local pictures = result.visuals
