@@ -4,7 +4,7 @@
 -- player its own gold, one value per AI player, or the lowest and highest where those don't fit.
 -- A scenario mission starts with its map's gold (docs/trail-files.md): gold_player_1 ..
 -- gold_player_8 don't apply, and its briefing shows the gold scenario.briefingGold gives, or no
--- gold while that isn't known.
+-- gold amounts while that isn't known.
 
 local memory = require('customskirmishtrails.memory')
 local patches = require('customskirmishtrails.patches')
@@ -40,32 +40,21 @@ local function gold(entry, player)
   return entry ~= nil and math.tointeger(tonumber(entry[string.format("gold_player_%d", player)])) or nil
 end
 
----The AI players' gold in player order (`gameValue`: the game's value, `grant`: the table's value
----the game queues), nil when the mission gives no AI player its own gold, or false when the
----briefing shows none.
-local function aiGold(entry, gameValue, grant, ownGold)
+---The AI players' gold in player order, or nil when the mission gives no AI player its own gold.
+local function aiGold(entry, gameValue)
   if entry == nil then
     return nil
   end
   local players = math.min(math.tointeger(tonumber(entry.num_players)) or 8, 8)
-  local values, own = {}, scenario.isScenario(entry)
+  local values, own = {}, false
   for player = 2, players do
     if interface.hasAi(entry, player) then
-      local value = scenario.briefingGold(entry, player, grant)
-      if value == false then
-        return false
-      end
-      if value == nil and ownGold then
-        value = gold(entry, player)
-      end
+      local value = gold(entry, player)
       own = own or value ~= nil
       table.insert(values, value or gameValue)
     end
   end
-  if not own then
-    return nil
-  end
-  return #values > 0 and values or false
+  return own and values or nil
 end
 
 ---The AI players' gold as the briefing shows it: every value ("4000 / 3000 / 4000") when that
@@ -83,8 +72,8 @@ local function aiGoldText(textObject, values)
   return low == high and tostring(low) or string.format("%d - %d", low, high)
 end
 
----The code that replaces the gold line at `address`: `stub` gets the game's value in EAX and the
----table index in EDX, and sets EAX to the number to draw and EDX to a text to draw instead, or 0.
+---The code that replaces the gold line at `address`: `stub` gets the game's value in EAX and sets
+---EAX to the number to draw and EDX to a text to draw instead, or 0.
 local function lineCode(address, stub, drawText)
   local gameValue = {}
   for index, byte in ipairs(core.readBytes(address, GAME_VALUE_SIZE)) do
@@ -130,7 +119,7 @@ local function showInBriefing(ownGold)
 
   local humanStub = patches.luaStub(function(registers)
     local entry = memory.currentEntry()
-    local value = scenario.briefingGold(entry, 1, core.readInteger(humanTable + 8 * registers.EDX))
+    local value = scenario.briefingGold(entry, humanTable, aiTable)
     if value == nil and ownGold then
       value = gold(entry, 1)
     end
@@ -142,7 +131,12 @@ local function showInBriefing(ownGold)
   end)
   local aiStub = patches.luaStub(function(registers)
     local entry = memory.currentEntry()
-    local values = aiGold(entry, registers.EAX, core.readInteger(aiTable + 8 * registers.EDX), ownGold)
+    local human, values = scenario.briefingGold(entry, humanTable, aiTable)
+    if human == nil then
+      values = ownGold and aiGold(entry, registers.EAX) or nil
+    elseif human == false or #values == 0 then
+      values = false
+    end
     if values then
       local key = table.concat(values, " / ")
       if key ~= shownValues then

@@ -132,21 +132,40 @@ local LORDS_SECTION = 1124
 local LORDS_AI_OFFSET = 0x84
 local LORDS_TEAM_OFFSET = 0x62
 local LORDS_SIZE = LORDS_AI_OFFSET + 4 * (MAX_PLAYERS + 1)
-local MAP_HEADER_BLOCKS = 5 -- description and U1 .. U4, each a size and its data
--- the section directory: its size, the payload's size and the section count, then per section
--- slot arrays of sizes, stored sizes, section numbers, compressed flags and payload offsets; by
--- directory size, the number of slots
+-- A map file starts with its section directory, or with a negative number and blocks of a size and
+-- its data (preview, description, U1 .. U4) up to a size 0, after which the directory follows.
+-- The directory: its size, the payload's size and the section count, then per section slot arrays
+-- of sizes, stored sizes, section numbers, compressed flags and payload offsets; by directory size,
+-- the number of slots. The payload follows the directory.
 local MAP_DIRECTORY_SLOTS = { [2036] = 100, [3036] = 150 }
-local DIRECTORY_ROWS = 32 -- the stored sizes follow the sizes from here
-local READ_BUFFER_SIZE = 16 * 150
+local DIRECTORY_ROWS = 32 -- the slot arrays start here
+local READ_BUFFER_SIZE = 20 * 150
 local OPEN_READ_BINARY = 0x8000
+local SEEK_END = 2
 
--- Map body section 1022 (compressed): the player record of each slot 0 .. 8, PLAYER_SIZE bytes
--- each; a record's current goods are ints from +0x4D0 in the order of common.resources.
+-- What a Play a Map start gives each lord, from the map: the treasury (section 1022, compressed:
+-- the player record of each slot 0 .. 8, PLAYER_SIZE bytes each, its current goods ints from +0x4D0
+-- in the order of common.resources), which the scenario options (section 1023) replace with their
+-- starting gold (a short at +0xDE8) while their flag (a short at +0xDEA) is set; then a start gold
+-- paid into the treasury over the first seconds, which the keep pays only while it is positive. With
+-- sync mode 99 (section 1106) that is the start gold table's value (5 * intensity + advantage, from
+-- sections 1116 and 1117) for the human lord and every slot with an AI (section 1100, compressed: an
+-- int per slot 0 .. 8, 0 for none), else the gold of the map's starting goods (section 1058: an int
+-- per good in the order of common.resources).
 local TREASURY_SECTION = 1022
 local PLAYER_SIZE = 0x39F4
 local GOLD_OFFSET = 0x4D0 + 4 * common.resources.gold
 local TREASURY_SIZE = PLAYER_SIZE * (MAX_PLAYERS + 1)
+local OPTIONS_SECTION = 1023
+local OPTIONS_GOLD = 0xDE8
+local OPTIONS_FLAG = 0xDEA
+local START_GOODS_SECTION = 1058
+local ROSTER_SECTION = 1100
+local SYNC_SECTION = 1106
+local INTENSITY_SECTION = 1116
+local ADVANTAGE_SECTION = 1117
+local INTENSITIES, ADVANTAGES = 3, 5
+local HUMAN_SLOT = 1 -- the human lord's slot, as the Play a Map list's Prepare sets it
 local MAX_GOLD = 0x7FFFFFFF -- a treasury is a signed 32-bit int
 local PACKED_HEADER = 12 -- size, packed size, CRC-32; the packed data follows
 -- The game's explode wrapper calls the PKWARE explode (cdecl: read, write, work, param) with the
@@ -168,9 +187,9 @@ local mapLookup = nil
 local mapReader = nil -- { open, read, seek, close, path, buffer } once the map lookup is bound
 -- { explode, read, write, work, param, packed, data } once the section decoder is bound
 local treasury = nil
--- per scenario mission entry: `read`, true once its map was read; `saved`, each slot's saved
--- treasury, when the map's treasuries could be read; `open`, whether its date had come when its
--- briefing last opened
+-- per scenario mission entry: `read`, true once its lords were read; `gold`, what its map gives
+-- (readGold), false when that can't be read; `shown`, the briefing's gold; `open`, whether its date
+-- had come when its briefing last opened
 local mapData = setmetatable({}, { __mode = "k" })
 local trailOf = nil -- function(trailName) -> missions of that trail, set by enable
 local active = nil  -- the session: { trailName, index, entry, fileName }
@@ -466,17 +485,18 @@ local function decoded(at, offset, length, size)
   return t.data
 end
 
----The address of `size` bytes of section `wanted` of the map file at `path`, or nil when the file
----can't be opened, has no such section, the section lies outside the directory's payload or it is
----shorter. A compressed section is decoded into
----treasury.data; an uncompressed one is read into mapReader.buffer, or into treasury.data when
----it is larger.
-local function readMapSection(path, wanted, size)
+---Reads sections of the map file at `path`: `wanted` lists { section, size, use }, and
+---use(address) gets `size` bytes of that section. A compressed section (any nonzero flag) is
+---decoded into treasury.data; an uncompressed one, at least `size` bytes long by its size, is read
+---into mapReader.buffer, or into treasury.data when it is larger. True when every section was
+---read; false when the file can't be opened or read, a section is missing, shorter or lies outside
+---the payload or the file.
+local function readMapSections(path, wanted)
   local r = mapReader
   writeName(r.path, path)
   local fd = r.open(r.path, OPEN_READ_BINARY, 0)
   if fd < 0 or fd == 0xFFFFFFFF then
-    return nil
+    return false
   end
   local function at(offset, count, into)
     if r.seek(fd, offset, 0) ~= offset or r.read(fd, into or r.buffer, count) ~= count then
@@ -487,43 +507,60 @@ local function readMapSection(path, wanted, size)
     at(offset, 4)
     return core.readInteger(r.buffer)
   end
-  local ok, found = pcall(function()
-    local pos = 8 + int(4) -- magic, preview
-    for _ = 1, MAP_HEADER_BLOCKS do
-      pos = pos + 4 + int(pos)
+  local ok, result = pcall(function()
+    local fileSize = r.seek(fd, 0, SEEK_END)
+    local pos = 0
+    if int(0) < 0 then
+      pos = 4
+      local size = int(pos)
+      while size ~= 0 do
+        if size < 0 then return false end
+        pos = pos + 4 + size
+        size = int(pos)
+      end
+      pos = pos + 4
     end
-    pos = pos + 4
     at(pos, 12)
     local directorySize, payload, count = core.readInteger(r.buffer), core.readInteger(r.buffer + 4),
       core.readInteger(r.buffer + 8)
     local slots = MAP_DIRECTORY_SLOTS[directorySize]
     if slots == nil or payload < 0 or count < 0 or count > slots then
-      return nil
+      return false
     end
-    at(pos + DIRECTORY_ROWS + 4 * slots, 16 * slots) -- stored sizes, numbers, compressed flags, offsets
+    at(pos + DIRECTORY_ROWS, 20 * slots) -- sizes, stored sizes, numbers, compressed flags, offsets
+    local function row(array, i) return core.readInteger(r.buffer + 4 * (array * slots + i)) end
+    local rows = {}
     for i = 0, count - 1 do
-      if core.readInteger(r.buffer + 4 * (slots + i)) == wanted then
-        local length, offset = core.readInteger(r.buffer + 4 * i), core.readInteger(r.buffer + 4 * (3 * slots + i))
-        if length < 0 or offset < 0 or offset > payload or length > payload - offset then
-          return nil
-        end
-        local section = pos + directorySize + offset
-        if core.readInteger(r.buffer + 4 * (2 * slots + i)) == 1 then
-          return decoded(at, section, length, size)
-        end
-        local into = size <= READ_BUFFER_SIZE and r.buffer or treasury ~= nil and size <= TREASURY_SIZE
-          and treasury.data or nil
-        if length < size or into == nil then
-          return nil
-        end
-        at(section, size, into)
-        return into
-      end
+      rows[row(2, i)] = { size = row(0, i), length = row(1, i), compressed = row(3, i) ~= 0,
+        offset = row(4, i) }
     end
-    return nil
+    local body = pos + directorySize
+    for _, w in ipairs(wanted) do
+      local s = rows[w.section]
+      if s == nil then return false end
+      local length = s.compressed and s.length or s.size
+      if length < 0 or s.offset < 0 or s.offset > payload or length > payload - s.offset
+          or body + s.offset + length > fileSize then
+        return false
+      end
+      local address
+      if s.compressed then
+        address = decoded(at, body + s.offset, length, w.size)
+      elseif length >= w.size then
+        address = w.size <= READ_BUFFER_SIZE and r.buffer or treasury ~= nil and w.size <= TREASURY_SIZE
+          and treasury.data or nil
+        if address ~= nil then at(body + s.offset, w.size, address) end
+      end
+      if address == nil then return false end
+      w.use(address)
+    end
+    return true
   end)
   r.close(fd)
-  return ok and found or nil
+  if not ok then
+    log(VERBOSE, string.format("map %s: %s", path, tostring(result)))
+  end
+  return ok and result
 end
 
 local function signedByte(address)
@@ -531,15 +568,19 @@ local function signedByte(address)
   return value >= 0x80 and value - 0x100 or value
 end
 
+local function signedShort(address)
+  local value = core.readSmallInteger(address) & 0xFFFF
+  return value >= 0x8000 and value - 0x10000 or value
+end
+
 local function isEmpty(value)
   return value == nil or value == ""
 end
 
----A scenario mission's briefing shows the AI lords, teams and gold of its map: player2 .. player8
----and team1 .. team8 come from the map where the mission leaves them empty or the slot lies past
+---A scenario mission's briefing shows the AI lords and teams of its map: player2 .. player8 and
+---team1 .. team8 come from the map where the mission leaves them empty or the slot lies past
 ---num_players (the game ignores those columns), and num_players then counts up to the map's last
----AI lord. Its gold (scenario.briefingGold) starts from the treasury each slot has saved in the
----map. The scenario start doesn't use these columns. The map is read once, when its date has
+---AI lord. The scenario start doesn't use these columns. The map is read once, when its date has
 ---come. True when it was read now.
 function scenario.applyMapLords(entry, fileName)
   local known = mapData[entry]
@@ -556,8 +597,7 @@ function scenario.applyMapLords(entry, fileName)
     return false
   end
   known.read = true
-  local ok, buffer = pcall(readMapSection, path, LORDS_SECTION, LORDS_SIZE)
-  if ok and buffer ~= nil then
+  local read = readMapSections(path, { { section = LORDS_SECTION, size = LORDS_SIZE, use = function(buffer)
     local last = 0
     local players = math.tointeger(tonumber(entry.num_players)) or 0
     for slot = 1, MAX_PLAYERS do
@@ -576,41 +616,91 @@ function scenario.applyMapLords(entry, fileName)
     if last > players then
       entry.num_players = last
     end
-  else
-    log(VERBOSE, string.format("no lords from map %s: %s", fileName, tostring(buffer)))
-  end
-  if treasury == nil then
-    return true
-  end
-  local read, treasuries = pcall(readMapSection, path, TREASURY_SECTION, TREASURY_SIZE)
-  if not read or treasuries == nil then
-    log(WARNING, string.format("no treasuries from map %s: %s", fileName, tostring(treasuries)))
-    return true
-  end
-  known.saved = {}
-  for slot = 1, MAX_PLAYERS do
-    known.saved[slot] = core.readInteger(treasuries + slot * PLAYER_SIZE + GOLD_OFFSET)
+  end } })
+  if not read then
+    log(VERBOSE, string.format("no lords from map %s", fileName))
   end
   return true
 end
 
+---What a Play a Map start of the map `fileName` gives each lord (see TREASURY_SECTION):
+---{ treasury = { [slot] = gold }, ai = { [slot] = true }, paid = gold of the map's starting goods,
+---index = the start gold table's index or nil, table = true with sync mode 99 }, or nil when the
+---map can't be read or holds values the start doesn't take.
+local function readGold(fileName)
+  local found, path = pcall(mapLookup, fileName)
+  if not found or path == nil then
+    return nil
+  end
+  local gold = { treasury = {}, ai = {} }
+  local sync, intensity, advantage, options
+  local read = readMapSections(path, {
+    { section = TREASURY_SECTION, size = TREASURY_SIZE, use = function(address)
+      for slot = 1, MAX_PLAYERS do
+        gold.treasury[slot] = core.readInteger(address + slot * PLAYER_SIZE + GOLD_OFFSET)
+      end
+    end },
+    { section = OPTIONS_SECTION, size = OPTIONS_FLAG + 2, use = function(address)
+      options = signedShort(address + OPTIONS_FLAG) ~= 0 and signedShort(address + OPTIONS_GOLD) or nil
+    end },
+    { section = START_GOODS_SECTION, size = 4 * (common.resources.gold + 1), use = function(address)
+      gold.paid = core.readInteger(address + 4 * common.resources.gold)
+    end },
+    { section = ROSTER_SECTION, size = 4 * (MAX_PLAYERS + 1), use = function(address)
+      for slot = 1, MAX_PLAYERS do
+        gold.ai[slot] = slot ~= HUMAN_SLOT and core.readInteger(address + 4 * slot) ~= 0 or nil
+      end
+    end },
+    { section = SYNC_SECTION, size = 4, use = function(address) sync = core.readInteger(address) end },
+    { section = INTENSITY_SECTION, size = 4, use = function(address) intensity = core.readInteger(address) end },
+    { section = ADVANTAGE_SECTION, size = 4, use = function(address) advantage = core.readInteger(address) end },
+  })
+  if not read then
+    return nil
+  end
+  if options ~= nil then
+    for slot = 1, MAX_PLAYERS do
+      gold.treasury[slot] = options
+    end
+  end
+  gold.table = sync == SYNC_MODE_SKIRMISH
+  if gold.table then
+    if intensity < 1 or intensity > INTENSITIES or advantage < 1 or advantage > ADVANTAGES then
+      return nil
+    end
+    gold.index = 5 * intensity + advantage
+  end
+  return gold
+end
+
 ---As a scenario mission's briefing opens: its gold shows only while its date has come, and its map
----is read if its date has come since the trail's missions were loaded. True when it was read now,
----so its lords and teams may have changed.
+---is read if its date has come since the trail's missions were loaded. True when its lords were
+---read now, so its lords and teams may have changed.
 function scenario.prepareBriefing(entry)
   local known = mapData[entry]
   if known == nil then
     return false
   end
   known.open = scenario.availability(entry)
-  return known.open and not known.read and scenario.applyMapLords(entry, entry.map_name)
+  if not known.open then
+    return false
+  end
+  local lords = not known.read and scenario.applyMapLords(entry, entry.map_name)
+  if known.gold == nil and treasury ~= nil then
+    known.gold = readGold(entry.map_name) or false
+    if not known.gold then
+      log(WARNING, string.format("the start gold of map %s can't be read; its briefing shows no gold",
+        tostring(entry.map_name)))
+    end
+  end
+  return lords
 end
 
----The gold a scenario mission's briefing shows for player `slot`: the treasury saved in its map,
----the start gold `grant` the game queues for that player at a Play a Map start (the start gold
----table's value for the mission's advantage and start mode, paid out over the first seconds), up to
----MAX_GOLD. False while the treasury isn't known, nil for any other mission.
-function scenario.briefingGold(entry, slot, grant)
+---The gold a scenario mission's briefing shows: the human lord's, then a list of the AI lords' in
+---slot order, as the game gives them at the start (`humanTable`, `aiTable`: the start gold table's
+---human and AI column, by table index), each up to MAX_GOLD. False while that isn't known, nil for
+---any other mission.
+function scenario.briefingGold(entry, humanTable, aiTable)
   local known = mapData[entry]
   if known == nil then
     if scenario.isScenario(entry) then
@@ -618,10 +708,24 @@ function scenario.briefingGold(entry, slot, grant)
     end
     return nil
   end
-  if known.saved == nil or not known.open then
+  local gold = known.gold
+  if not gold or not known.open then
     return false
   end
-  return math.min(known.saved[slot] + grant, MAX_GOLD)
+  if known.shown == nil then
+    local function total(slot, column)
+      local paid = gold.table and core.readInteger(column + 8 * gold.index) or gold.paid
+      return math.min(gold.treasury[slot] + math.max(paid, 0), MAX_GOLD)
+    end
+    local ai = {}
+    for slot = 1, MAX_PLAYERS do
+      if gold.ai[slot] then
+        table.insert(ai, total(slot, aiTable))
+      end
+    end
+    known.shown = { total(HUMAN_SLOT, humanTable), ai }
+  end
+  return known.shown[1], known.shown[2]
 end
 
 ---True when the mission keeps the player's whole starting army (difficulty_scaling "none").
