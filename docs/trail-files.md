@@ -187,7 +187,8 @@ for this trail; without one the game's place stays:
 
 | Entry | What x and y are | The game's place |
 |---|---|---|
-| `title` | where the mission number starts; its name and the year line below move with it | (10, 16) |
+| `title` | where the mission number starts; its name moves with it, and the year line without `year` | (10, 16) |
+| `year` | where the mission's year starts | (16, 48), moved with `title` |
 | `date` | where the month ends (the year follows it), and the date's top | (690, 16) |
 | `finished` | the centre of the "trail finished" line | (220, 574) |
 | `chicken` | the chicken's top left corner (its number and hover text move with it) | (363, 425) |

@@ -148,7 +148,11 @@
           "type": "string"
         },
         "title": {
-          "description": "Where the trail screen draws the selected mission's title: x and y are where its number starts; its name and the year line below move with it. Omission keeps the game's place (10, 16).",
+          "description": "Where the trail screen draws the selected mission's title: x and y are where its number starts; its name moves with it, and the year line below without its own place. Omission keeps the game's place (10, 16).",
+          "$ref": "#/definitions/screenPoint"
+        },
+        "year": {
+          "description": "Where the trail screen draws the selected mission's year line: x and y are where the year starts. Omission keeps it at (16, 48) relative to the title's place (10, 16).",
           "$ref": "#/definitions/screenPoint"
         },
         "date": {

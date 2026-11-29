@@ -397,8 +397,9 @@ function settings.load(path, trailName, jsonSource)
   end
   -- where the trail screen draws its texts and buttons
   result.visuals.layout = {}
-  for jsonKey, key in pairs({ title = "title", date = "date", finished = "finished", chicken = "chicken",
-                              back = "back", next = "next", skirmish_masters = "skirmishMasters" }) do
+  for jsonKey, key in pairs({ title = "title", year = "year", date = "date", finished = "finished",
+                              chicken = "chicken", back = "back", next = "next",
+                              skirmish_masters = "skirmishMasters" }) do
     local point = visuals and visuals[jsonKey]
     if point ~= nil then
       if getmetatable(point) ~= object or type(point.x) ~= "number" or type(point.y) ~= "number" then

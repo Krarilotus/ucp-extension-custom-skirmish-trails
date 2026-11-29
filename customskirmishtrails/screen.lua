@@ -102,10 +102,14 @@ local function apply(trailName, trail, origin)
   if trail.shifts ~= nil then
     local title = place(layout.title, patches.TITLE_ANCHOR)
     local date = place(layout.date, patches.DATE_ANCHOR)
+    local year = place(layout.year, { x = title.x - patches.TITLE_ANCHOR.x + patches.YEAR_ANCHOR.x,
+      y = title.y - patches.TITLE_ANCHOR.y + patches.YEAR_ANCHOR.y })
     core.writeInteger(trail.shifts, title.x - patches.TITLE_ANCHOR.x)
     core.writeInteger(trail.shifts + 4, title.y - patches.TITLE_ANCHOR.y)
     core.writeInteger(trail.shifts + 8, date.x - patches.DATE_ANCHOR.x)
     core.writeInteger(trail.shifts + 12, date.y - patches.DATE_ANCHOR.y)
+    core.writeInteger(trail.shifts + 16, year.x - patches.YEAR_ANCHOR.x)
+    core.writeInteger(trail.shifts + 20, year.y - patches.YEAR_ANCHOR.y)
   end
   if native.finished ~= nil then
     local finished = place(layout.finished, patches.FINISHED_ANCHOR)
@@ -157,11 +161,15 @@ function screen.install(layouts)
     end) then
       trail.positions, trail.small = nil, false
     end
-    if trail.layout.title ~= nil or trail.layout.date ~= nil then
+    if trail.layout.title ~= nil or trail.layout.date ~= nil or trail.layout.year ~= nil then
+      local yearPlaced
       patches.apply(trail.label .. " trail title and date layout", function()
-        trail.shifts = patches.shiftTrailTexts(trailName, native.origin)
+        trail.shifts, yearPlaced = patches.shiftTrailTexts(trailName, native.origin)
         return trail.shifts ~= nil
       end)
+      if trail.shifts ~= nil and trail.layout.year ~= nil then
+        patches.apply(trail.label .. " trail year line layout", function() return yearPlaced end)
+      end
     end
     moveFinished = moveFinished or trail.layout.finished ~= nil
     moveChicken = moveChicken or trail.layout.chicken ~= nil

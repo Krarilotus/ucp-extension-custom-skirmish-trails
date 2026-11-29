@@ -146,17 +146,21 @@ local CLICK_BOX_BYTES = "83 E8 0A 83 E9 0A 3B F0 7C ? 83 C0 14 3B F0 7F ? 3B F9 
 local CLICK_BOX_SIZE = 24
 patches.CLICK_HALF = 10
 
--- Each trail's copy of the render code draws the selected mission's title (number, name and year)
--- and then the trail's date, each text at the view's origin plus a fixed offset: title at the
--- title's first "mov reg, [originY]", date at the date's first, done at "mov ecx, textWriter"
--- before the date's last draw. The game's places: the mission number at (10, 16), the month
--- ending at (690, 16).
+-- Each trail's copy of the render code draws the selected mission's title (number and name), its
+-- year line and then the trail's date, each text at the view's origin plus a fixed offset: title at
+-- the title's first "mov reg, [originY]", year at the year line's first, date at the date's first,
+-- done at "mov ecx, textWriter" before the date's last draw. The game's places: the mission number
+-- at (10, 16), the year at (16, 48), the month ending at (690, 16).
 local TEXT_SITES = {
-  firstEditionTrail = { title = { 0x3F8, "A1 ? ? ? ?" }, date = { 0x548, "8B 15 ? ? ? ?" }, done = { 0x632, "B9 ? ? ? ?" } },
-  warchestTrail = { title = { 0x89E, "8B 0D ? ? ? ?" }, date = { 0x9EF, "8B 15 ? ? ? ?" }, done = { 0xAD9, "B9 ? ? ? ?" } },
-  extremeTrail = { title = { 0xD47, "8B 0D ? ? ? ?" }, date = { 0xE98, "8B 15 ? ? ? ?" }, done = { 0xF82, "B9 ? ? ? ?" } },
+  firstEditionTrail = { title = { 0x3F8, "A1 ? ? ? ?" }, year = { 0x4A9, "8B 15 ? ? ? ?" },
+    date = { 0x548, "8B 15 ? ? ? ?" }, done = { 0x632, "B9 ? ? ? ?" } },
+  warchestTrail = { title = { 0x89E, "8B 0D ? ? ? ?" }, year = { 0x950, "A1 ? ? ? ?" },
+    date = { 0x9EF, "8B 15 ? ? ? ?" }, done = { 0xAD9, "B9 ? ? ? ?" } },
+  extremeTrail = { title = { 0xD47, "8B 0D ? ? ? ?" }, year = { 0xDF9, "A1 ? ? ? ?" },
+    date = { 0xE98, "8B 15 ? ? ? ?" }, done = { 0xF82, "B9 ? ? ? ?" } },
 }
 patches.TITLE_ANCHOR = { x = 10, y = 16 }
+patches.YEAR_ANCHOR = { x = 16, y = 48 }
 patches.DATE_ANCHOR = { x = 690, y = 16 }
 
 -- All trails draw "trail finished" (text 0xF2 line 6) at the view's origin + (220, 574): "add eax,
@@ -452,25 +456,28 @@ function patches.setClickBox(boxes, trailName, index, half, itemX, itemY)
   core.writeInteger(boxes + 4 * (2 * capacity + index), 2 * half)
 end
 
----Lets `trailName`'s trail screen draw its title and date moved by the offsets at the returned
----address (4-byte title x, title y, date x, date y; 0 at first), or nil.
+---Lets `trailName`'s trail screen draw its title, date and year line moved by the offsets at the
+---returned address (4-byte title x, title y, date x, date y, year x, year y; 0 at first), or nil;
+---then true when the year line has a place of its own, false when it moves with the title.
 function patches.shiftTrailTexts(trailName, origin)
   local sites = {}
   for name, site in pairs(TEXT_SITES[trailName]) do
+    local size = select(2, site[2]:gsub("%S+", ""))
     local address = siteAddress({ fn = "render", offset = site[1], bytes = site[2] }, trailName .. " title and date")
-    if address == nil then return nil end
-    sites[name] = { address = address, size = select(2, site[2]:gsub("%S+", "")) }
+    if address ~= nil and (name == "done" or core.readInteger(address + size - 4) == origin.y) then
+      sites[name] = { address = address, size = size }
+    elseif address ~= nil then
+      log(WARNING, "unexpected game code for " .. trailName .. " title and date")
+    end
+    if sites[name] == nil and name ~= "year" then return nil end
   end
-  if core.readInteger(sites.title.address + sites.title.size - 4) ~= origin.y
-      or core.readInteger(sites.date.address + 2) ~= origin.y then
-    log(WARNING, "unexpected game code for " .. trailName .. " title and date")
-    return nil
-  end
-  local shifts = core.allocate(16, true)
+  local shifts = core.allocate(24, true)
   local code = {
     title = "mov eax, dword [SHIFTS]\nadd dword [ORIGIN_X], eax\nmov eax, dword [SHIFTS + 4]\nadd dword [ORIGIN_Y], eax",
-    date = "mov eax, dword [SHIFTS + 8]\nsub eax, dword [SHIFTS]\nadd dword [ORIGIN_X], eax\n"
-      .. "mov eax, dword [SHIFTS + 12]\nsub eax, dword [SHIFTS + 4]\nadd dword [ORIGIN_Y], eax",
+    year = "mov eax, dword [SHIFTS + 16]\nsub eax, dword [SHIFTS]\nadd dword [ORIGIN_X], eax\n"
+      .. "mov eax, dword [SHIFTS + 20]\nsub eax, dword [SHIFTS + 4]\nadd dword [ORIGIN_Y], eax",
+    date = "mov eax, dword [SHIFTS + 8]\nsub eax, dword [YEAR]\nadd dword [ORIGIN_X], eax\n"
+      .. "mov eax, dword [SHIFTS + 12]\nsub eax, dword [YEAR + 4]\nadd dword [ORIGIN_Y], eax",
     done = "mov eax, dword [SHIFTS + 8]\nsub dword [ORIGIN_X], eax\nmov eax, dword [SHIFTS + 12]\nsub dword [ORIGIN_Y], eax",
   }
   local guardedSites = {}
@@ -478,10 +485,11 @@ function patches.shiftTrailTexts(trailName, origin)
   patches.guarded(guardedSites, function()
     for name, site in pairs(sites) do
       core.insertCode(site.address, site.size, { core.AssemblyLambda("pushfd\npush eax\n" .. code[name] .. "\npop eax\npopfd",
-        { SHIFTS = shifts, ORIGIN_X = origin.x, ORIGIN_Y = origin.y }) }, nil, "after")
+        { SHIFTS = shifts, YEAR = sites.year and shifts + 16 or shifts, ORIGIN_X = origin.x, ORIGIN_Y = origin.y }) },
+        nil, "after")
     end
   end)
-  return shifts
+  return shifts, sites.year ~= nil
 end
 
 ---Lets each trail draw "trail finished" where the returned table says (4-byte x and y per trail,
