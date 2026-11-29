@@ -16,7 +16,17 @@
       "type": "object",
       "properties": {
         "x": { "description": "Horizontal position (-112 to 912).", "type": "integer", "minimum": -112, "maximum": 912 },
-        "y": { "description": "Vertical position (-84 to 684).", "type": "integer", "minimum": -84, "maximum": 684 }
+        "y": { "description": "Vertical position (-84 to 684).", "type": "integer", "minimum": -84, "maximum": 684 },
+        "small": {
+          "description": "The place on a small screen showing the zoomed-out 800 x 600 picture, in its pixels; omission scales the position.",
+          "type": "object",
+          "properties": {
+            "x": { "type": "integer", "minimum": 0, "maximum": 800 },
+            "y": { "type": "integer", "minimum": 0, "maximum": 600 }
+          },
+          "required": ["x", "y"],
+          "additionalProperties": false
+        }
       },
       "required": ["x", "y"],
       "additionalProperties": false

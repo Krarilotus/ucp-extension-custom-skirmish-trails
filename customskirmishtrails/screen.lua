@@ -56,7 +56,7 @@ local function apply(trailName, trail, origin)
     if point == nil then return default end
     local width, height = table.unpack(size or { 0, 0 })
     if small then
-      point = scaled(point)
+      point = point.small or scaled(point)
       return { x = math.max(0, math.min(point.x, 800 - width)), y = math.max(0, math.min(point.y, 600 - height)) }
     end
     local onScreen = point.x >= -origin.x and point.y >= -origin.y

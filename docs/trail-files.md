@@ -205,8 +205,10 @@ and `mission_icons_small` (a sheet as `mission_icons`, with the same pictures in
 100 x 100 and drawn smaller inside), the trail screen shows the whole background scaled by 0.78125
 there. Each door, and each text and button the trail moves, goes to
 `floor((position + (112, 84)) * 0.78125 + 0.5)`; a door's picture is centred there and its click
-distance becomes `ceil(click_half * 0.78125)` (30 becomes 24). A moved button is kept inside the
-view there; the game's own texts and buttons keep their places.
+distance becomes `ceil(click_half * 0.78125)` (30 becomes 24). Texts and buttons keep their size
+there, so a text or button may set its own place on that screen: `"small": { "x": .., "y": .. }` in
+its entry, in pixels of the 800 x 600 screen. A moved button is kept inside the view there; the
+game's own texts and buttons keep their places.
 Without these two pictures, a small screen shows the trail as a large one: what lies outside the
 view (or, at a screen narrower or lower than the background, outside the screen) can't be seen or
 clicked, and a text placed there, or a button that wouldn't fit on the screen, stays at the game's place.

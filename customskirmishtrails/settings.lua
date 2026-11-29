@@ -408,6 +408,14 @@ function settings.load(path, trailName, jsonSource)
         if result.visuals.layout[key] == nil then
           invalid(path, WARNING, "trail_visuals.%s needs whole coordinates on the trail's picture (%s)", jsonKey,
             settings.AREA_TEXT)
+        elseif point.small ~= nil then
+          local small = getmetatable(point.small) == object
+            and { x = math.tointeger(point.small.x), y = math.tointeger(point.small.y) } or {}
+          if small.x and small.y and small.x >= 0 and small.y >= 0 and small.x <= 800 and small.y <= 600 then
+            result.visuals.layout[key].small = small
+          else
+            invalid(path, WARNING, "trail_visuals.%s.small needs whole coordinates on the 800 x 600 screen", jsonKey)
+          end
         end
       end
     end
