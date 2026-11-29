@@ -8,6 +8,7 @@
 -- read these, and a node's reward is given at its first win. Rows are 0-based here, as in the game.
 
 local common = require("customskirmishtrails.common")
+local settings = require("customskirmishtrails.settings")
 local storage = require("customskirmishtrails.storage")
 
 local route = {}
@@ -271,14 +272,13 @@ function route.hasFiles(value)
   return false
 end
 
--- the trail screen is 800 x 600
-local MAX_X, MAX_Y = 800, 600
-
----A node's position { "x": .., "y": .. } on the trail screen, or nil.
-local function readPosition(value)
-  local x = type(value) == "table" and math.tointeger(value.x)
-  local y = type(value) == "table" and math.tointeger(value.y)
-  return x and y and x >= 0 and y >= 0 and x <= MAX_X and y <= MAX_Y and { x = x, y = y } or nil
+---A node's position { "x": .., "y": .. } on the trail screen's background with its click_half, or nil.
+local function readPosition(value, clickHalf)
+  local position = type(value) == "table" and settings.readPoint(value.x, value.y)
+  local half = settings.readClickHalf(clickHalf)
+  if not position or half == false then return nil end
+  position.half = half
+  return position
 end
 
 ---The rows of a route of files: every main node as soon as what it needs is placed, then the side
@@ -316,10 +316,11 @@ local function parse(value, count)
       return nil, "every trail_route entry must be an object under a node id of letters, digits, _ and -"
     end
     local mission = math.tointeger(entry.mission)
-    local position = files and readPosition(entry.position)
+    local position = files and readPosition(entry.position, entry.click_half)
     if files and (type(entry.file) ~= "string" or entry.file == "" or entry.mission ~= nil or position == nil) then
-      return nil, string.format("node '%s' needs a file and a position inside 800 x 600 and no mission, as every "
-        .. "node of a route of files", id)
+      return nil, string.format("node '%s' needs a file, a position on the trail's picture (%s), a click_half "
+        .. "of 1 to %d if any and no mission, as every node of a route of files", id, settings.AREA_TEXT,
+        settings.CLICK_HALF_MAX)
     elseif not files and (mission == nil or mission < 1 or mission > count) then
       return nil, string.format("node '%s' needs a mission from 1 to %d", id, count)
     end

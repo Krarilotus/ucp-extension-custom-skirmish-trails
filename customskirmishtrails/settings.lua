@@ -21,8 +21,10 @@ settings.AI_KEYS = {
   "SK_FREDERICK", "SK_PHILLIP", "SK_WAZIR", "SK_EMIR", "SK_NIZAR", "SK_SHERIFF", "SK_MARSHAL", "SK_ABBOT",
 }
 
--- the trail screen is 800 x 600
-local MAX_X, MAX_Y = 800, 600
+-- the largest click half-size a door can have
+settings.CLICK_HALF_MAX = 100
+settings.AREA_TEXT = string.format("x %d to %d, y %d to %d", patches.AREA.left, patches.AREA.right,
+  patches.AREA.top, patches.AREA.bottom)
 
 local strict = false
 local problems = {}
@@ -90,7 +92,37 @@ local function integer(value)
   return math.tointeger(value)
 end
 
-local function readPositions(path, value, trailName)
+---A position { x, y } on the trail screen's background (patches.AREA) from `x`, `y`, or nil.
+local function readPoint(x, y)
+  x, y = math.tointeger(x), math.tointeger(y)
+  local area = patches.AREA
+  return x and y and x >= area.left and y >= area.top and x <= area.right and y <= area.bottom
+    and { x = x, y = y } or nil
+end
+settings.readPoint = readPoint
+
+---A door's click half-size from `value` (nil: the default), or false when it is invalid.
+function settings.readClickHalf(value)
+  if value == nil then return nil end
+  local half = math.tointeger(value)
+  return half ~= nil and half >= 1 and half <= settings.CLICK_HALF_MAX and half or false
+end
+
+---False (logged) when a door of `positions` lies outside the 800 x 600 view of a trail without door
+---pictures (`iconSheet`): the game draws its own markers only inside the view.
+function settings.checkDoorArea(path, positions, iconSheet)
+  if iconSheet ~= nil then return true end
+  for index, position in ipairs(positions) do
+    if not patches.inView(position) then
+      report(path, WARNING, "door %d lies outside the 800 x 600 view, which needs trail_visuals.mission_icons",
+        index)
+      return false
+    end
+  end
+  return true
+end
+
+local function readPositions(path, value, trailName, iconSheet)
   if value == nil then
     return nil
   end
@@ -102,21 +134,27 @@ local function readPositions(path, value, trailName)
   local capacity = patches.CAPACITY[trailName]
   local positions = {}
   for index, entry in ipairs(value) do
-    local x, y
+    local x, y, half
     if type(entry) == "table" then
-      x, y = entry.x, entry.y
+      x, y, half = entry.x, entry.y, entry.click_half
       if getmetatable(entry) == array then x, y = entry[1], entry[2] end
     end
-    if type(x) ~= "number" or type(y) ~= "number" then
-      report(path, ERROR, "trail_mission_positions entry %d needs numeric x and y coordinates", index)
+    if type(x) ~= "number" or type(y) ~= "number" or (half ~= nil and type(half) ~= "number") then
+      report(path, ERROR, "trail_mission_positions entry %d needs numeric x and y coordinates and click_half", index)
       return nil
     end
-    x, y = math.tointeger(x), math.tointeger(y)
-    if x == nil or y == nil or x < 0 or y < 0 or x > MAX_X or y > MAX_Y then
-      invalid(path, WARNING, "trail_mission_positions entry %d needs whole coordinates inside 800 x 600", index)
+    local position = readPoint(x, y)
+    half = settings.readClickHalf(half)
+    if position == nil or half == false then
+      invalid(path, WARNING, "trail_mission_positions entry %d needs whole coordinates on the trail's picture "
+        .. "(%s) and a click_half of 1 to %d", index, settings.AREA_TEXT, settings.CLICK_HALF_MAX)
       return nil
     end
-    table.insert(positions, { x = x, y = y })
+    position.half = half
+    table.insert(positions, position)
+  end
+  if not settings.checkDoorArea(path, positions, iconSheet) then
+    return nil
   end
   if #positions > capacity then
     invalid(path, WARNING, "this trail can have at most %d missions; only the first %d positions are used", capacity, capacity)
@@ -341,7 +379,8 @@ function settings.load(path, trailName, jsonSource)
                               skirmish_masters_idle = "skirmishMastersIdle",
                               skirmish_masters_highlighted = "skirmishMastersHighlighted",
                               back_idle = "backIdle", back_highlighted = "backHighlighted",
-                              next_idle = "nextIdle", next_highlighted = "nextHighlighted" }) do
+                              next_idle = "nextIdle", next_highlighted = "nextHighlighted",
+                              trail_background_small = "smallBackground", mission_icons_small = "smallIconSheet" }) do
     local value = visuals and visuals[jsonKey]
     if nonEmptyString(value) then
       result.visuals[key] = settings.resolveRelative(directory, value)
@@ -349,21 +388,32 @@ function settings.load(path, trailName, jsonSource)
       report(path, ERROR, "trail_visuals.%s must be a string", jsonKey)
     end
   end
-  local date = visuals and visuals.date
-  if date ~= nil then
-    if getmetatable(date) ~= object or type(date.x) ~= "number" or type(date.y) ~= "number" then
-      report(path, ERROR, "trail_visuals.date needs numeric x and y coordinates")
-    else
-      local x, y = math.tointeger(date.x), math.tointeger(date.y)
-      if x == nil or y == nil or x < 0 or y < 0 or x > MAX_X or y > patches.DATE_MAX_Y then
-        invalid(path, WARNING, "trail_visuals.date needs whole coordinates, x 0-%d and y 0-%d", MAX_X, patches.DATE_MAX_Y)
+  local pictures = result.visuals
+  if (pictures.smallBackground ~= nil or pictures.smallIconSheet ~= nil)
+      and (pictures.smallBackground == nil or pictures.smallIconSheet == nil or pictures.iconSheet == nil) then
+    invalid(path, WARNING, "trail_background_small and mission_icons_small go together, with mission_icons; "
+      .. "small screens show the trail as large ones")
+    pictures.smallBackground, pictures.smallIconSheet = nil, nil
+  end
+  -- where the trail screen draws its texts and buttons
+  result.visuals.layout = {}
+  for jsonKey, key in pairs({ title = "title", date = "date", finished = "finished", chicken = "chicken",
+                              back = "back", next = "next", skirmish_masters = "skirmishMasters" }) do
+    local point = visuals and visuals[jsonKey]
+    if point ~= nil then
+      if getmetatable(point) ~= object or type(point.x) ~= "number" or type(point.y) ~= "number" then
+        report(path, ERROR, "trail_visuals.%s needs numeric x and y coordinates", jsonKey)
       else
-        result.visuals.date = { x = x, y = y }
+        result.visuals.layout[key] = readPoint(point.x, point.y)
+        if result.visuals.layout[key] == nil then
+          invalid(path, WARNING, "trail_visuals.%s needs whole coordinates on the trail's picture (%s)", jsonKey,
+            settings.AREA_TEXT)
+        end
       end
     end
   end
 
-  result.positions = readPositions(path, data.trail_mission_positions, trailName)
+  result.positions = readPositions(path, data.trail_mission_positions, trailName, result.visuals.iconSheet)
   -- read by route.lua: by init.lua before the mission count for a route of files, after it otherwise
   result.route = data.trail_route
   if result.route ~= nil and getmetatable(result.route) ~= object then

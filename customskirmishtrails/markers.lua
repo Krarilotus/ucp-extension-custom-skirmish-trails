@@ -5,7 +5,8 @@
 -- available after that, and hover in its place while the mouse is over the door; a won mission
 -- draws its won picture over it. A door with an available picture has no marker of the selected
 -- mission on it. For a state without a picture the game draws its own marker, so a mission without
--- icon looks as it does without a sheet. The game's chicken stays. A mission of the trail's route
+-- icon looks as it does without a sheet, except outside the 800 x 600 view, where the game's markers
+-- aren't drawn. A picture that would leave the screen is not drawn. The game's chicken stays. A mission of the trail's route
 -- (route.lua) that the game's furthest mission doesn't describe (a side mission, a parallel path)
 -- is reached and won by the route and drawn only by its own pictures.
 --
@@ -26,15 +27,12 @@ local SKIPPED = -1200 -- the score of a mission a chicken skipped
 -- test edx, edx / mov [esp+14h], 0: the trail is in EDX, and ECX / EAX hold the trail screen's origin
 -- ((width - 800) / 2, (height - 600) / 2), from which the click test measures a mission's position
 local RENDER_SITE = { fn = "render", offset = 0x125, bytes = "85 D2 C7 44 24 14 00 00 00 00" }
-local HALF_PICTURE = 50 -- the sheet's pictures are 100 x 100
+local PICTURE = 100 -- the sheet's pictures are 100 x 100
 -- the click test takes a mission within 10 pixels of its position; with door pictures, within 30
-local HIT_HALF = 30
--- the click test's mouse position on the trail view: "mov esi, [mouseX] / sub esi, [originX] / push
--- edi / mov edi, [mouseY] / sub edi, [originY]"
+markers.HIT_HALF = 30
+-- the click test's mouse position: "mov esi, [mouseX] / sub esi, [originX] / push edi / mov edi,
+-- [mouseY] / sub edi, [originY]"
 local MOUSE_SITE = { fn = "click", offset = 0x1C9, bytes = "8B 35 ? ? ? ? 2B 35 ? ? ? ? 57 8B 3D ? ? ? ? 2B 3D ? ? ? ?" }
--- "sub eax, 10 / sub ecx, 10 / ... add eax, 20 / ... add ecx, 20": the click test's box
-local BOX_BYTES = "83 E8 0A 83 E9 0A 3B F0 7C ? 83 C0 14 3B F0 7F ? 3B F9 7C ? 83 C1 14"
-local BOX_IMMEDIATES = { [2] = HIT_HALF, [5] = HIT_HALF, [12] = 2 * HIT_HALF, [23] = 2 * HIT_HALF }
 local RENDER_SIZE = 10
 -- the Warchest's next-mission marker: push sheet / mov ecx, screen / call draw (thiscall: sheet, picture, x, y)
 local DRAW_SITE = { fn = "render", offset = 0x88F, bytes = "68 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ?" }
@@ -49,7 +47,6 @@ local DRAW_SITE = { fn = "render", offset = 0x88F, bytes = "68 ? ? ? ? B9 ? ? ? 
 -- draw takes one argument more.
 -- knight: the calls that draw the marker of the selected mission (the knight in Crusader Extreme):
 -- its shadow and marker on a won mission in the loop, then on the next or the last mission.
--- box: the click test's box.
 local SITES = {
   firstEditionTrail = {
     furthest = { fn = "render", offset = 0x137, bytes = "39 2D ? ? ? ? 0F 8E" },
@@ -60,7 +57,6 @@ local SITES = {
     nextRow = { fn = "render", offset = 0x3CD, bytes = "8B 04 F5 ? ? ? ? 8B 0C F5" },
     flags = { 0x1F8, 0x2D9, 0x3C8, 0x3F3 },
     knight = { 0x1A7, 0x254, 0x340, 0x366 },
-    box = { fn = "click", offset = 0x202, bytes = BOX_BYTES },
   },
   warchestTrail = {
     furthest = { fn = "render", offset = 0x653, bytes = "39 2D ? ? ? ? 0F 8E" },
@@ -71,7 +67,6 @@ local SITES = {
     nextRow = { fn = "render", offset = 0x873, bytes = "8B 0C F5 ? ? ? ? 8B 14 F5" },
     flags = { 0x6DD, 0x77A, 0x86E, 0x899 },
     knight = { 0x6A0, 0x710, 0x7E6, 0x80C },
-    box = { fn = "click", offset = 0x253, bytes = BOX_BYTES },
   },
   extremeTrail = {
     furthest = { fn = "render", offset = 0xAFA, bytes = "39 2D ? ? ? ? 0F 8E" },
@@ -82,7 +77,6 @@ local SITES = {
     nextRow = { fn = "render", offset = 0xD1C, bytes = "8B 0C F5 ? ? ? ? 8B 14 F5" },
     flags = { 0xB86, 0xC23, 0xD17, 0xD42 },
     knight = { 0xB49, 0xBB9, 0xC8F, 0xCB5 },
-    box = { fn = "click", offset = 0x2A2, bytes = BOX_BYTES },
   },
 }
 local FLAG_ARGUMENT_BYTES = { 0x14, 0x10, 0x14, 0x10 }
@@ -102,8 +96,8 @@ local CLICK_STUB = [[
 ]]
 
 local native = nil -- { render, sheet, screen, draw, mouse, detoured } once found
--- trailName -> { gm, count, pictures, locks, hideWon, hideNext, hideKnight, selected, positions, furthest,
---   scores, route, reach, list, day, nextDay, seen, skips, version }
+-- trailName -> { gm, smallGm, small, halves, count, pictures, locks, hideWon, hideNext, hideKnight, selected,
+--   positions, furthest, scores, route, reach, list, day, nextDay, seen, skips, version }
 local doors = {}
 
 local function siteOf(site)
@@ -118,8 +112,7 @@ local function resolveNative()
       sheet = core.readInteger(drawSite + 1),
       screen = core.readInteger(drawSite + 6),
       draw = core.exposeCode((drawSite + 15 + core.readInteger(drawSite + 11)) & 0xFFFFFFFF, 5, 1),
-      mouse = { x = core.readInteger(mouse + 2), originX = core.readInteger(mouse + 8),
-        y = core.readInteger(mouse + 15), originY = core.readInteger(mouse + 21) },
+      mouse = { x = core.readInteger(mouse + 2), y = core.readInteger(mouse + 15) },
     } or false
   end
   return native or nil
@@ -168,6 +161,8 @@ local function update(door, furthest, skips)
   for index = 1, door.count do
     local slot, item = index - 1, door.list[index]
     local pictures = item.pictures
+    local inView = patches.inView({ x = core.readInteger(door.positions + slot * 8),
+      y = core.readInteger(door.positions + slot * 8 + 4) })
     -- the game's markers follow its furthest mission: right for every mission without a route, and
     -- for the route's chain missions
     local gameDraws = r == nil or not r:needsPictures(slot)
@@ -179,8 +174,9 @@ local function update(door, furthest, skips)
     end
     item.isOpen, item.won = open and item.open, won
     core.writeByte(door.locks + slot, item.isOpen and 0 or 1)
-    core.writeByte(door.hideWon + slot, (not gameDraws or pictures[3] ~= nil) and 1 or 0)
-    core.writeByte(door.hideNext + slot, (not gameDraws or pictures[2] ~= nil) and 1 or 0)
+    core.writeByte(door.hideWon + slot, (not gameDraws or not inView or pictures[3] ~= nil) and 1 or 0)
+    core.writeByte(door.hideNext + slot, (not gameDraws or not inView or pictures[2] ~= nil) and 1 or 0)
+    item.inView = inView
     if item.isOpen and slot > reach then
       reach = slot
     end
@@ -228,37 +224,63 @@ local function onRender(registers)
     update(door, furthest, skips)
   end
   local selected = door.list[core.readInteger(door.selected) + 1]
-  core.writeByte(door.hideKnight, selected ~= nil and selected.pictures[2] ~= nil and 1 or 0)
-  local mouse = native.mouse
-  local mouseX = core.readInteger(mouse.x) - core.readInteger(mouse.originX)
-  local mouseY = core.readInteger(mouse.y) - core.readInteger(mouse.originY)
+  core.writeByte(door.hideKnight, selected ~= nil and (selected.pictures[2] ~= nil or not selected.inView) and 1 or 0)
+  -- ECX / EAX: the view's origin on the screen
+  local mouseX = core.readInteger(native.mouse.x) - registers.ECX
+  local mouseY = core.readInteger(native.mouse.y) - registers.EAX
+  local width, height = 2 * registers.ECX + 800, 2 * registers.EAX + 600
+  local gm = door.small and door.smallGm or door.gm
   for index = 1, door.count do
     local slot, item = index - 1, door.list[index]
     local pictures = item.pictures
     local px = core.readInteger(door.positions + slot * 8)
     local py = core.readInteger(door.positions + slot * 8 + 4)
     -- a door is centred where the click test takes the mission
-    local x = px + registers.ECX - HALF_PICTURE
-    local y = py + registers.EAX - HALF_PICTURE
+    local x = px + registers.ECX - PICTURE // 2
+    local y = py + registers.EAX - PICTURE // 2
+    local half = door.halves[index] or markers.HIT_HALF
     local hovered = item.isOpen and pictures[4] ~= nil
-      and math.abs(mouseX - px) <= HIT_HALF and math.abs(mouseY - py) <= HIT_HALF
+      and math.abs(mouseX - px) <= half and math.abs(mouseY - py) <= half
     -- the game's draw counts pictures from 1
     local picture = hovered and pictures[4] or item.isOpen and pictures[2] or not item.isOpen and pictures[1]
-    if picture then
-      native.draw(native.screen, door.gm, picture + 1, x, y)
-    end
-    if item.won and pictures[3] ~= nil then
-      native.draw(native.screen, door.gm, pictures[3] + 1, x, y)
+    -- the game's draw doesn't clip at the screen's right edge
+    if x >= 0 and y >= 0 and x + PICTURE <= width and y + PICTURE <= height then
+      if picture then
+        native.draw(native.screen, gm, picture + 1, x, y)
+      end
+      if item.won and pictures[3] ~= nil then
+        native.draw(native.screen, gm, pictures[3] + 1, x, y)
+      end
     end
   end
   return registers
 end
 
+---A reservation token and the sheet ({ id, pictures }) of `path`, a .gm1 file of the type of
+---skirmish_trail_icons.gm1, or nil (logged).
+local function reserveSheet(path)
+  local bytes, reason = cst_io.readBytes(path)
+  if bytes == nil then
+    log(WARNING, string.format("cannot read the marker sheet %s: %s", path, tostring(reason)))
+    return nil
+  end
+  local modifier = modules.gmResourceModifier
+  local sheet = modifier:LoadGm1ResourceFromData(bytes)
+  local token = sheet and modifier:ReserveGm(native.sheet, sheet.id) or -1
+  if token < 0 then
+    if sheet ~= nil then modifier:FreeGm1Resource(sheet.id) end
+    log(WARNING, string.format("%s is not a .gm1 sheet; the game's markers stay", path))
+    return nil
+  end
+  return token, sheet
+end
+
 ---Reserves `sheetPath` (a .gm1 file of the type of skirmish_trail_icons.gm1) for `trailName`, which
 ---has `count` missions, and takes over its markers and clicks. With `r` (route.lua), the missions
----off the trail's order are drawn and clicked by their own state. Call while extensions are enabled.
+---off the trail's order are drawn and clicked by their own state. `smallSheetPath` has the same
+---pictures for screens smaller than the trail's background. Call while extensions are enabled.
 ---True when the doors are taken over.
-function markers.install(trailName, sheetPath, count, r)
+function markers.install(trailName, sheetPath, count, r, smallSheetPath)
   local sites = SITES[trailName]
   local furthest, scores = siteOf(sites.furthest), siteOf(sites.scores)
   local hit, miss, nextRow = siteOf(sites.hit), siteOf(sites.miss), siteOf(sites.nextRow)
@@ -274,9 +296,8 @@ function markers.install(trailName, sheetPath, count, r)
     knights[index] = siteOf({ fn = "render", offset = offset, bytes = "E8 ? ? ? ?" })
     if knights[index] == nil then return end
   end
-  local box = siteOf(sites.box)
   if furthest == nil or scores == nil or hit == nil or miss == nil or nextRow == nil or positions == nil
-      or box == nil or resolveNative() == nil then
+      or resolveNative() == nil then
     return
   end
   if core.readInteger(nextRow + 3) ~= positions + 4 then
@@ -287,18 +308,16 @@ function markers.install(trailName, sheetPath, count, r)
     log(WARNING, "unexpected game code for side missions; door pictures are switched off")
     return
   end
-  local bytes, reason = cst_io.readBytes(sheetPath)
-  if bytes == nil then
-    log(WARNING, string.format("cannot read the marker sheet %s: %s", sheetPath, tostring(reason)))
-    return
-  end
-  local modifier = modules.gmResourceModifier
-  local sheet = modifier:LoadGm1ResourceFromData(bytes)
-  local token = sheet and modifier:ReserveGm(native.sheet, sheet.id) or -1
-  if token < 0 then
-    if sheet ~= nil then modifier:FreeGm1Resource(sheet.id) end
-    log(WARNING, string.format("%s is not a .gm1 sheet; the game's markers stay", sheetPath))
-    return
+  local token, sheet = reserveSheet(sheetPath)
+  if token == nil then return end
+  local smallToken, smallSheet
+  if smallSheetPath ~= nil then
+    smallToken, smallSheet = reserveSheet(smallSheetPath)
+    if smallSheet ~= nil and smallSheet.pictures ~= sheet.pictures then
+      log(WARNING, string.format("%s has %d pictures, %s %d; small screens show the trail as large ones",
+        smallSheetPath, smallSheet.pictures, sheetPath, sheet.pictures))
+      smallToken = nil
+    end
   end
 
   local locks = core.allocate(patches.CAPACITY[trailName], true)
@@ -317,7 +336,6 @@ function markers.install(trailName, sheetPath, count, r)
   for _, knight in ipairs(knights) do
     table.insert(patched, { address = knight, size = 5 })
   end
-  table.insert(patched, { address = box, size = 24 })
   if not native.detoured then
     table.insert(patched, { address = native.render, size = RENDER_SIZE })
   end
@@ -341,9 +359,6 @@ function markers.install(trailName, sheetPath, count, r)
     for index, knight in ipairs(knights) do
       gate(knight, "HIDE_TABLE", tables.hideKnight, FLAG_ARGUMENT_BYTES[index])
     end
-    for offset, value in pairs(BOX_IMMEDIATES) do
-      core.writeCodeByte(box + offset, value)
-    end
     core.insertCode(hit, hitSize, { core.AssemblyLambda(CLICK_STUB, {
       LOCK_TABLE = locks, MISS = miss, SELECTED_MISSION = selected,
     }) })
@@ -360,21 +375,37 @@ function markers.install(trailName, sheetPath, count, r)
   native.detoured = true
   local door = {
     count = count, pictures = sheet.pictures, locks = locks, hideWon = tables.hideWon, hideNext = tables.hideNext,
-    hideKnight = tables.hideKnight, selected = selected,
+    hideKnight = tables.hideKnight, selected = selected, halves = {}, small = false,
     positions = positions, route = r, reach = reach or nil,
     furthest = core.readInteger(furthest + 2), scores = core.readInteger(scores + 3),
   }
   doors[trailName] = door
   -- the game loads its gm files before afterInit
   hooks.registerHookCallback("afterInit", function()
+    local modifier = modules.gmResourceModifier
     door.gm = modifier:GetReservedGm(token)
     if door.gm < 0 then
       log(ERROR, "Trail door pictures are off. The graphics modifier did not load the sheet.")
       progress.withoutPictures(trailName, r)
     end
+    door.smallGm = smallToken and modifier:GetReservedGm(smallToken) or -1
   end)
   log(INFO, string.format("%s door pictures from %s", trailName, sheetPath))
   return true
+end
+
+---True when `trailName`'s doors have their pictures for small screens.
+function markers.hasSmallPictures(trailName)
+  local door = doors[trailName]
+  return door ~= nil and door.gm ~= nil and door.gm >= 0 and door.smallGm ~= nil and door.smallGm >= 0
+end
+
+---Shows `trailName`'s doors with the small screens' pictures or the large ones and takes each door
+---within `halves[index]` pixels of its position (in the position table) for the mouse.
+function markers.setGeometry(trailName, small, halves)
+  local door = doors[trailName]
+  if door == nil then return end
+  door.small, door.halves, door.seen = small, halves, nil
 end
 
 return markers

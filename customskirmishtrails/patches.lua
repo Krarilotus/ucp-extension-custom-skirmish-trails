@@ -106,13 +106,63 @@ local POSITION_SITES = {
   extremeTrail = { fn = "click", offset = 0x294, bytes = "8B 04 D5 ? ? ? ?" },
 }
 
+-- The 800 x 600 trail view sits at (112, 84) on the trail's 1024 x 768 background. Positions on
+-- the trail screen count from the view's top left corner, so the background spans these.
+patches.AREA = { left = -112, top = -84, right = 912, bottom = 684 }
+
+---True when `point` ({ x, y } on the trail screen) lies inside the 800 x 600 view.
+function patches.inView(point)
+  return point.x >= 0 and point.y >= 0 and point.x <= 800 and point.y <= 600
+end
+
 -- The trail screen's menu items (0x50 bytes each: type, x, y, width, height, handler, parameter)
--- start with one naming the click handler. The item that passes clicks on the trail view to it
--- (parameter 1) covers 800 x 550 of the 800 x 600 view; missions lower down never get a click.
+-- start with one naming the click handler, which every item calls with its parameter. The game
+-- gives a click to the first item that takes it, so the buttons come before the item that passes
+-- clicks on the trail view to the mission click test (parameter 1). Items count from the view's
+-- origin; a button's width and height come from its picture.
 local MENU_HEADER = "00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 %02X %02X %02X %02X"
-local MAP_ITEM = { offset = 0x190, bytes = "03 00 00 02 00 00 00 00 00 00 00 00 20 03 00 00 26 02 00 00 00 00 00 00 01 00 00 00" }
-local MAP_ITEM_HEIGHT = 0x10
-local TRAIL_VIEW_HEIGHT = 600
+local MENU_ITEMS = {
+  skirmishMasters = { offset = 0x50, parameter = 99 },
+  next = { offset = 0xA0, parameter = 10 },
+  chicken = { offset = 0xF0, parameter = 1000 },
+  back = { offset = 0x140, parameter = 11 },
+  map = { offset = 0x190, parameter = 1 },
+}
+local MENU_ITEM_BYTES = "03 00 00 02 ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? %02X %02X %02X %02X"
+
+-- The render code's "mov ecx, [originX] / mov eax, [originY]": the trail view's origin on the
+-- screen, ((width - 800) / 2, (height - 600) / 2).
+local ORIGIN_SITE = { fn = "render", offset = 0xF5, bytes = "8B 0D ? ? ? ? A1 ? ? ? ?" }
+
+-- The mission click test's box around each position: "sub eax, 10 / sub ecx, 10 / cmp esi, eax /
+-- jl miss / add eax, 20 / cmp esi, eax / jg miss / cmp edi, ecx / jl miss / add ecx, 20". The mouse
+-- in ESI / EDI counts from the origin of the menu item clicked, the mission is in EDX.
+local CLICK_BOX_SITES = {
+  firstEditionTrail = { fn = "click", offset = 0x202 },
+  warchestTrail = { fn = "click", offset = 0x253 },
+  extremeTrail = { fn = "click", offset = 0x2A2 },
+}
+local CLICK_BOX_BYTES = "83 E8 0A 83 E9 0A 3B F0 7C ? 83 C0 14 3B F0 7F ? 3B F9 7C ? 83 C1 14"
+local CLICK_BOX_SIZE = 24
+patches.CLICK_HALF = 10
+
+-- Each trail's copy of the render code draws the selected mission's title (number, name and year)
+-- and then the trail's date, each text at the view's origin plus a fixed offset: title at the
+-- title's first "mov reg, [originY]", date at the date's first, done at "mov ecx, textWriter"
+-- before the date's last draw. The game's places: the mission number at (10, 16), the month
+-- ending at (690, 16).
+local TEXT_SITES = {
+  firstEditionTrail = { title = { 0x3F8, "A1 ? ? ? ?" }, date = { 0x548, "8B 15 ? ? ? ?" }, done = { 0x632, "B9 ? ? ? ?" } },
+  warchestTrail = { title = { 0x89E, "8B 0D ? ? ? ?" }, date = { 0x9EF, "8B 15 ? ? ? ?" }, done = { 0xAD9, "B9 ? ? ? ?" } },
+  extremeTrail = { title = { 0xD47, "8B 0D ? ? ? ?" }, date = { 0xE98, "8B 15 ? ? ? ?" }, done = { 0xF82, "B9 ? ? ? ?" } },
+}
+patches.TITLE_ANCHOR = { x = 10, y = 16 }
+patches.DATE_ANCHOR = { x = 690, y = 16 }
+
+-- All trails draw "trail finished" (text 0xF2 line 6) at the view's origin + (220, 574): "add eax,
+-- 574 / push eax / add ecx, 220".
+local FINISHED_SITE = { fn = "render", offset = 0xFAD, bytes = "05 3E 02 00 00 50 81 C1 DC 00 00 00" }
+patches.FINISHED_ANCHOR = { x = 220, y = 574 }
 
 -- The first trail's marker drawing moves mission 35's flag 30 pixels left at one screen size
 -- ("cmp ebp, 0x22"). With positions of our own that shift is wrong, so it is switched off.
@@ -149,23 +199,6 @@ local MONTHS_TAKEN_SITES = {
   warchestTrail = { fn = "win", offset = 0x1FF, bytes = "2B 05 ? ? ? ? 8B 0C BD ? ? ? ?" },
   extremeTrail = { fn = "win", offset = 0x1DA, bytes = "2B 05 ? ? ? ? 8B 0C 95 ? ? ? ?" },
 }
-
--- The trail screen's date, in the first trail's copy of the render code: "add reg, imm" onto the
--- view's origin. The month is right-aligned to x, the year starts 5 to its right and " A.D." (two
--- language branches) 10 to its right and 5 lower. The other trails' copies follow at DATE_COPY.
-local DATE_SITES = {
-  { offset = 0x566, bytes = "83 C2 10", immOffset = 2, immSize = 1, axis = "y", delta = 0 },          -- year
-  { offset = 0x56A, bytes = "05 B7 02 00 00", immOffset = 1, immSize = 4, axis = "x", delta = 5 },    -- year
-  { offset = 0x5BF, bytes = "83 C6 10", immOffset = 2, immSize = 1, axis = "y", delta = 0 },          -- month
-  { offset = 0x5C5, bytes = "81 C7 B2 02 00 00", immOffset = 2, immSize = 4, axis = "x", delta = 0 }, -- month
-  { offset = 0x606, bytes = "83 C0 15", immOffset = 2, immSize = 1, axis = "y", delta = 5 },          -- A.D.
-  { offset = 0x60A, bytes = "81 C1 BC 02 00 00", immOffset = 2, immSize = 4, axis = "x", delta = 10 },
-  { offset = 0x623, bytes = "83 C2 15", immOffset = 2, immSize = 1, axis = "y", delta = 5 },
-  { offset = 0x627, bytes = "05 BC 02 00 00", immOffset = 1, immSize = 4, axis = "x", delta = 10 },
-}
-local DATE_COPY = { firstEditionTrail = 0, warchestTrail = 0x4A7, extremeTrail = 0x950 }
--- y + 5 is a signed byte
-patches.DATE_MAX_Y = 127 - 5
 
 -- The end of the loop that gives every AI player its name ("cmp esi, end / jl loop").
 local AINAMES_EXIT_SITE = { fn = "ainames", offset = 0x30D, bytes = "81 FE ? ? ? ? 0F 8C F7 FC FF FF 5F 5E C3" }
@@ -340,13 +373,132 @@ function patches.positionTable(trailName)
   return core.readInteger(address + 3)
 end
 
----Lets the whole 800 x 600 trail view take mission clicks, as far down as a mission's position
----can be.
-function patches.clickWholeTrailView()
+---The addresses of the trail view's origin on the screen ({ x, y }), or nil.
+function patches.viewOrigin()
+  local site = siteAddress(ORIGIN_SITE, "the trail screen's origin")
+  return site and { x = core.readInteger(site + 2), y = core.readInteger(site + 7) } or nil
+end
+
+---The trail screen's menu items by name (map, chicken, back, next, skirmishMasters), each
+---{ address, x, y, width, height } with the game's values, or nil.
+function patches.trailMenu()
   local click = locate("click")
   local header = click and patches.find(MENU_HEADER:format(table.unpack(core.itob(click))))
-  if header == nil or not matches(header + MAP_ITEM.offset, MAP_ITEM.bytes) then return false end
-  core.writeInteger(header + MAP_ITEM.offset + MAP_ITEM_HEIGHT, TRAIL_VIEW_HEIGHT)
+  if header == nil then return nil end
+  local items = {}
+  for name, item in pairs(MENU_ITEMS) do
+    local address = header + item.offset
+    if not matches(address, MENU_ITEM_BYTES:format(table.unpack(core.itob(item.parameter)))) then return nil end
+    items[name] = { address = address, x = core.readInteger(address + 4), y = core.readInteger(address + 8),
+      width = core.readInteger(address + 12), height = core.readInteger(address + 16) }
+  end
+  return items
+end
+
+---Places menu item `item` (from trailMenu) at `x`, `y`, and gives it `width` x `height` when set.
+function patches.placeMenuItem(item, x, y, width, height)
+  core.writeInteger(item.address + 4, x)
+  core.writeInteger(item.address + 8, y)
+  if width ~= nil then
+    core.writeInteger(item.address + 12, width)
+    core.writeInteger(item.address + 16, height)
+  end
+end
+
+---Gives `trailName`'s mission click test a box of its own per mission; returns the box table
+---(4-byte left, top and size per mission: a mission is hit from position - left to position - left
+---+ size, measured from the clicked item's origin), first the game's box.
+function patches.ownClickBoxes(trailName)
+  local site = siteAddress({ fn = CLICK_BOX_SITES[trailName].fn, offset = CLICK_BOX_SITES[trailName].offset,
+    bytes = CLICK_BOX_BYTES }, trailName .. " mission clicks")
+  if site == nil then return nil end
+  -- "jl miss": the next mission
+  local miss = site + 10 + core.readByte(site + 9)
+  local capacity = patches.CAPACITY[trailName]
+  local boxes = core.allocate(12 * capacity, true)
+  for index = 0, capacity - 1 do
+    patches.setClickBox(boxes, trailName, index, patches.CLICK_HALF, 0, 0)
+  end
+  patches.guarded({ { address = site, size = CLICK_BOX_SIZE } }, function()
+    core.insertCode(site, CLICK_BOX_SIZE, { core.AssemblyLambda([[
+      sub eax, dword [edx*4 + LEFT]
+      sub ecx, dword [edx*4 + TOP]
+      cmp esi, eax
+      jl near MISS
+      add eax, dword [edx*4 + SIZE]
+      cmp esi, eax
+      jg near MISS
+      cmp edi, ecx
+      jl near MISS
+      add ecx, dword [edx*4 + SIZE]
+    ]], { LEFT = boxes, TOP = boxes + 4 * capacity, SIZE = boxes + 8 * capacity, MISS = miss }) })
+  end)
+  return boxes
+end
+
+---A mission click box of `half` pixels around mission `index`'s position, for clicks measured from
+---a menu item at (itemX, itemY) on the trail view.
+function patches.setClickBox(boxes, trailName, index, half, itemX, itemY)
+  local capacity = patches.CAPACITY[trailName]
+  core.writeInteger(boxes + 4 * index, half + itemX)
+  core.writeInteger(boxes + 4 * (capacity + index), half + itemY)
+  core.writeInteger(boxes + 4 * (2 * capacity + index), 2 * half)
+end
+
+---Lets `trailName`'s trail screen draw its title and date moved by the offsets at the returned
+---address (4-byte title x, title y, date x, date y; 0 at first), or nil.
+function patches.shiftTrailTexts(trailName, origin)
+  local sites = {}
+  for name, site in pairs(TEXT_SITES[trailName]) do
+    local address = siteAddress({ fn = "render", offset = site[1], bytes = site[2] }, trailName .. " title and date")
+    if address == nil then return nil end
+    sites[name] = { address = address, size = select(2, site[2]:gsub("%S+", "")) }
+  end
+  if core.readInteger(sites.title.address + sites.title.size - 4) ~= origin.y
+      or core.readInteger(sites.date.address + 2) ~= origin.y then
+    log(WARNING, "unexpected game code for " .. trailName .. " title and date")
+    return nil
+  end
+  local shifts = core.allocate(16, true)
+  local code = {
+    title = "mov eax, dword [SHIFTS]\nadd dword [ORIGIN_X], eax\nmov eax, dword [SHIFTS + 4]\nadd dword [ORIGIN_Y], eax",
+    date = "mov eax, dword [SHIFTS + 8]\nsub eax, dword [SHIFTS]\nadd dword [ORIGIN_X], eax\n"
+      .. "mov eax, dword [SHIFTS + 12]\nsub eax, dword [SHIFTS + 4]\nadd dword [ORIGIN_Y], eax",
+    done = "mov eax, dword [SHIFTS + 8]\nsub dword [ORIGIN_X], eax\nmov eax, dword [SHIFTS + 12]\nsub dword [ORIGIN_Y], eax",
+  }
+  local guardedSites = {}
+  for _, site in pairs(sites) do table.insert(guardedSites, site) end
+  patches.guarded(guardedSites, function()
+    for name, site in pairs(sites) do
+      core.insertCode(site.address, site.size, { core.AssemblyLambda("pushfd\npush eax\n" .. code[name] .. "\npop eax\npopfd",
+        { SHIFTS = shifts, ORIGIN_X = origin.x, ORIGIN_Y = origin.y }) }, nil, "after")
+    end
+  end)
+  return shifts
+end
+
+---Lets each trail draw "trail finished" where the returned table says (4-byte x and y per trail,
+---in the order of TRAIL_INDEX; the game's place at first), or nil. `trailType` is the address of the
+---trail shown.
+function patches.placeFinishedLine(trailType)
+  local site = siteAddress(FINISHED_SITE, "the trail finished line")
+  if site == nil then return nil end
+  local places = core.allocate(24, true)
+  for index = 0, 2 do
+    core.writeInteger(places + 8 * index, patches.FINISHED_ANCHOR.x)
+    core.writeInteger(places + 8 * index + 4, patches.FINISHED_ANCHOR.y)
+  end
+  patches.guarded({ { address = site, size = 12 } }, function()
+    core.insertCode(site, 12, { core.AssemblyLambda([[
+      push edx
+      mov edx, dword [TRAIL_TYPE]
+      add eax, dword [edx*8 + PLACES + 4]
+      add ecx, dword [edx*8 + PLACES]
+      pop edx
+      push eax
+    ]], { TRAIL_TYPE = trailType, PLACES = places }) })
+  end)
+  return places
 end
 
 ---Preflights and applies the count and button layout together.
@@ -477,23 +629,6 @@ function patches.setStartDates(dates)
   end
   log(INFO, string.format("trails start in %s, %s and %s",
     date(months.firstEditionTrail), date(months.warchestTrail), date(months.extremeTrail)))
-end
-
----Draws `trailName`'s date on its trail screen with the month ending at `date.x` and the date's
----top at `date.y` (800 x 600 trail screen pixels). The other trails keep the game's place.
-function patches.setDatePosition(trailName, date)
-  local edits = {}
-  for _, site in ipairs(DATE_SITES) do
-    local address = siteAddress({ fn = "render", offset = site.offset + DATE_COPY[trailName], bytes = site.bytes },
-      trailName .. " date position")
-    if address == nil then return false end
-    table.insert(edits, { address = address + site.immOffset, size = site.immSize, value = date[site.axis] + site.delta })
-  end
-  patches.guarded(edits, function()
-    for _, edit in ipairs(edits) do
-      writeImmediate(edit.address, edit.size, edit.value)
-    end
-  end)
 end
 
 -- Player names ---------------------------------------------------------------------------

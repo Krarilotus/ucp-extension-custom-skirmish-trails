@@ -76,8 +76,8 @@ Choose a trail settings JSON as the trail source to use mission JSONs. The setti
 - `mission_locked_text`: the briefing of a scenario mission whose map isn't open yet (see Scenario missions); `{date}` becomes the date.
 - `starting_year`: the year the first mission starts in.
 - `starting_month`: the month the first mission starts in, 1 (January) to 12 (December). The game keeps no day.
-- `trail_visuals`: `trail_button_idle` and `trail_button_highlighted` (pictures, for example .png, for the trail's button in the skirmish menu), and `trail_background` (the trail screen's background: a .tgx file, or a .png/.jpg/.bmp; use the size of the game's own file). The game opens the background as a .tgx file, so the module converts it at startup and writes the result into the user data folder. Use `mission_icons` for door pictures (see below). The trail screen's buttons take pictures in pairs, `_idle` at rest and `_highlighted` under the mouse: `chicken_` (skips a mission, 185 x 185), `skirmish_masters_` (96 x 88), `back_` (back to the trail menu) and `next_` (the selected mission's briefing), the two hands at 180 x 180. They show only on this trail's screen; a button without a picture keeps the game's. `date` (`{ "x": 65, "y": 67 }`) moves this trail's date on the 800 x 600 trail screen: the month ends at x and the year follows it, y is the date's top (0-122). The game's place is (690, 16).
-- `trail_mission_positions`: a list of `{ "x": .., "y": .. }` points on the 800 x 600 trail screen, one per mission. Their number is the trail's number of missions (at most 50 for the first trail, 30 for the Warchest and the Extreme trail). A route of mission files (see Trail route) gives the positions and the number of missions instead.
+- `trail_visuals`: `trail_button_idle` and `trail_button_highlighted` (pictures, for example .png, for the trail's button in the skirmish menu), and `trail_background` (the trail screen's background: a .tgx file, or a .png/.jpg/.bmp; use the size of the game's own file). The game opens the background as a .tgx file, so the module converts it at startup and writes the result into the user data folder. Use `mission_icons` for door pictures (see below). The trail screen's buttons take pictures in pairs, `_idle` at rest and `_highlighted` under the mouse: `chicken_` (skips a mission, 185 x 185), `skirmish_masters_` (96 x 88), `back_` (back to the trail menu) and `next_` (the selected mission's briefing), the two hands at 180 x 180. They show only on this trail's screen; a button without a picture keeps the game's. Where the screen's texts and buttons are, and the trail's pictures for small screens: see Trail screen layout.
+- `trail_mission_positions`: a list of `{ "x": .., "y": .. }` points on the trail screen (see Trail screen layout), one per mission, each with an optional `click_half` (see Door pictures). Their number is the trail's number of missions (at most 50 for the first trail, 30 for the Warchest and the Extreme trail). A route of mission files (see Trail route) gives the positions and the number of missions instead.
 - `trail_route`: the trail's missions as a graph of nodes, see Trail route.
 - `ai_character_mapping`: your own names for the AI keys (`"SK_RICHARD": "Robert"`). Mission files use them, and the csv file may use them in player1 to player8.
 
@@ -164,12 +164,59 @@ Pictures are drawn over the trail background: transparent parts of a picture sho
 A door with an `available` picture shows no marker of the selected mission (the knight in
 Crusader Extreme); the mission title shows which mission is selected. On a trail with door
 pictures a click takes a mission within 30 pixels of its position (the game: 10), and the
-mouse shows the `hover` picture within the same distance.
+mouse shows the `hover` picture within the same distance. A door's `click_half` (1-100, next to
+its position) sets that distance for the door; keep the click areas of doors apart.
 
 ```json
 "trail_visuals": { "mission_icons": "doors.gm1" }
 "icon": { "locked": 0, "available": 1, "won": 2, "hover": 3 }
 "icon": { "available": 7 }
+```
+
+### Trail screen layout
+
+Positions on the trail screen are pixels of its 800 x 600 view, which sits at (112, 84) on the
+trail's 1024 x 768 background (background pixel = position + (112, 84)). A door and the screen's
+texts and buttons can be anywhere on the background: x -112 to 912, y -84 to 684. A door outside
+the view needs door pictures (`mission_icons`); the game's own markers are not drawn there.
+A door picture that would leave the screen is not drawn, so keep a door's centre 50 pixels inside
+the background to show it at 1024 x 768. Clicks reach a door anywhere on the background.
+
+These `trail_visuals` entries, each `{ "x": .., "y": .. }`, move the screen's own texts and buttons
+for this trail; without one the game's place stays:
+
+| Entry | What x and y are | The game's place |
+|---|---|---|
+| `title` | where the mission number starts; its name and the year line below move with it | (10, 16) |
+| `date` | where the month ends (the year follows it), and the date's top | (690, 16) |
+| `finished` | where the "trail finished" line starts | (220, 574) |
+| `chicken` | the chicken's top left corner (its number moves with it) | (363, 425) |
+| `back` | the back button's top left corner | (500, 470) |
+| `next` | the next button's top left corner | (620, 470) |
+| `skirmish_masters` | the Skirmish Masters button's top left corner | (665, 425) |
+
+The buttons keep their clicks wherever they are. The text shown while the mouse is over the chicken
+stays at the bottom of the view.
+
+**Small screens.** At a screen smaller than 1024 x 768 the game shows only the 800 x 600 view. With
+`trail_background_small` (the background scaled to 800 x 600, a picture as for `trail_background`)
+and `mission_icons_small` (a sheet as `mission_icons`, with the same pictures in the same order, each
+100 x 100 and drawn smaller inside), the trail screen shows the whole background scaled by 0.78125
+there. Each door, and each text and button the trail moves, goes to
+`floor((position + (112, 84)) * 0.78125 + 0.5)`; a door's picture is centred there and its click
+distance becomes `ceil(click_half * 0.78125)` (30 becomes 24). A moved button is kept inside the
+view there; the game's own texts and buttons keep their places.
+Without these two pictures, a small screen shows the trail as a large one: what lies outside the
+view (or, at a screen narrower or lower than the background, outside the screen) can't be seen or
+clicked, and a text placed there, or a button that wouldn't fit on the screen, stays at the game's place.
+
+```json
+"trail_visuals": {
+  "mission_icons": "doors.gm1", "mission_icons_small": "doors-small.gm1",
+  "trail_background_small": "background-800.png",
+  "title": { "x": -92, "y": -66 }, "date": { "x": 130, "y": -34 },
+  "chicken": { "x": 727, "y": 499 }
+}
 ```
 
 ### Trail route (`trail_route`)
@@ -196,8 +243,9 @@ missions in their order as before.
 A node has:
 
 - `file`: its mission file (relative to the trail settings file), and `position`: `{ "x": .., "y": .. }`
-  on the 800 x 600 trail screen. Or, in a route by number, `mission` instead (see below). A route
-  uses either files or numbers for all its nodes.
+  on the trail screen (see Trail screen layout), with an optional `click_half` (see Door pictures).
+  Or, in a route by number, `mission` instead (see below). A route uses either files or numbers for
+  all its nodes.
 - `kind`: `main` (also when it is not set) or `side`. Side missions are extra missions: they don't
   move the trail on, chickens don't skip them, and they can't be the end.
 - `requires`: the nodes that must all be passed first; `requires_any`: the nodes of which one must

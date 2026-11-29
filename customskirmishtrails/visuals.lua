@@ -1,9 +1,7 @@
 -- Trail visuals and texts from the trail settings file: the trail's button in the skirmish
--- menu (idle and highlighted picture), the trail screen's background and buttons, and the
--- trail's title and summary under the button.
+-- menu (idle and highlighted picture), the trail screen's background (and its 800 x 600 version for
+-- small screens) and buttons, and the trail's title and summary under the button.
 
-local memory = require("customskirmishtrails.memory")
-local patches = require("customskirmishtrails.patches")
 local tgx = require("customskirmishtrails.tgx")
 local cst_io = require("customskirmishtrails.io")
 
@@ -31,10 +29,6 @@ local SCREEN_BUTTONS = {
   back = { gm = 150, frame = 68 },            -- icons_front_end_combat
   next = { gm = 150, frame = 70 },            -- icons_front_end_combat
 }
--- RenderCurrentMenuView calls the prepare function of the menu view that opens:
--- "mov eax, [esi + 0xC] / call eax", the view in ESI. The trail screen's prepare is "open".
-local VIEW_PREPARE_SITE = { fn = "menuview", offset = 0x36, bytes = "8B 46 0C FF D0" }
-local VIEW_PREPARE_OFFSET = 0xC
 
 local BACKGROUND_FILES = {
   firstEditionTrail = "skirmish_trail.tgx",
@@ -50,11 +44,12 @@ local TEXTS = {
 }
 
 local backgrounds = {}
+local smallBackgrounds = {}
+local smallScreen = false -- the trail screen shown has its small picture
 local overrideRegistered = false
 local screenPictures = {} -- trailName -> { { gm, frame, path }, ... }
 local shownPictures = {}  -- the pictures set for the trail screen shown
 local shownTrail = nil
-local viewHooked = false
 local loaded = {} -- path -> resource, or false when the picture cannot be loaded
 
 local pictureFailures = {}
@@ -133,22 +128,21 @@ local function showScreenPictures(trailName)
   end
 end
 
-local function hookTrailScreen()
-  if viewHooked then
-    return true
-  end
-  local site = patches.siteAddress(VIEW_PREPARE_SITE, "the trail screen's button pictures")
-  local open = patches.functionAddress("open")
-  if site == nil or open == nil or not memory.bindTrailType() then
-    return
-  end
-  core.detourCode(function(registers)
-    local opening = core.readInteger(registers.ESI + VIEW_PREPARE_OFFSET) == open
-    showScreenPictures(opening and memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)] or nil)
-    return registers
-  end, site, 5)
-  viewHooked = true
-  return true
+---Called as a menu view opens: the trail screen of `trailName` (nil for another view), with its
+---picture for small screens when `small`.
+function visuals.showTrailScreen(trailName, small)
+  smallScreen = small
+  showScreenPictures(trailName)
+end
+
+---True when a trail has pictures of its own for the trail screen's buttons.
+function visuals.hasScreenPictures()
+  return next(screenPictures) ~= nil
+end
+
+---True when `trailName` has its background for small screens.
+function visuals.hasSmallBackground(trailName)
+  return smallBackgrounds[BACKGROUND_FILES[trailName]] ~= nil
 end
 
 local function registerBackgroundOverride()
@@ -162,20 +156,21 @@ local function registerBackgroundOverride()
   end
   files:registerOverrideFunction(function(file)
     local name = tostring(file):lower():match("([^/\\]+)$")
-    return name ~= nil and backgrounds[name] or nil
+    return name ~= nil and (smallScreen and smallBackgrounds[name] or backgrounds[name]) or nil
   end)
   overrideRegistered = true
   return true
 end
 
----The .tgx file to show for a trail_background: a .tgx is used as it is, any other picture
----(.png, .jpg, .bmp, .gif) is turned into a .tgx in the user data folder first.
-function backgroundTgx(trailName, path)
+---The .tgx file to show for a trail_background (`small`: trail_background_small, 800 x 600): a .tgx
+---is used as it is, any other picture (.png, .jpg, .bmp, .gif) is turned into a .tgx in the user
+---data folder first.
+function backgroundTgx(trailName, path, small)
   local original = "gfx/" .. BACKGROUND_FILES[trailName]
   local result, width, height = path, nil, nil
   if not path:lower():match("%.tgx$") then
     local ok, made, madeWidth, madeHeight = pcall(tgx.convert, path,
-      string.format("background-%s.tgx", trailName))
+      string.format(small and "background-%s-small.tgx" or "background-%s.tgx", trailName))
     if not ok or made == nil then
       log(WARNING, string.format("the trail background stays: %s", tostring(made)))
       return nil
@@ -189,10 +184,10 @@ function backgroundTgx(trailName, path)
       return nil
     end
   end
-  local originalWidth, originalHeight = tgx.size(original)
+  local originalWidth, originalHeight = 800, 600
+  if not small then originalWidth, originalHeight = tgx.size(original) end
   if width ~= nil and originalWidth ~= nil and (width ~= originalWidth or height ~= originalHeight) then
-    log(WARNING, string.format("%s is %d x %d, the game's %s is %d x %d",
-      path, width, height, original, originalWidth, originalHeight))
+    log(WARNING, string.format("%s is %d x %d, not %d x %d", path, width, height, originalWidth, originalHeight))
   end
   return result
 end
@@ -229,17 +224,16 @@ function visuals.applyVisuals(trailName, trailVisuals)
   end
   if #pictures > 0 then
     screenPictures[trailName] = pictures
-    if not hookTrailScreen() then reportPictureFailure(trailName, "screen button artwork") end
   end
-  if trailVisuals.background ~= nil then
+  for small, path in pairs({ [false] = trailVisuals.background, [true] = trailVisuals.smallBackground }) do
     -- the user data folder is ready once the game has started
     hooks.registerHookCallback("afterInit", function()
-      local background = backgroundTgx(trailName, trailVisuals.background)
+      local background = backgroundTgx(trailName, path, small)
       if background ~= nil then
-        backgrounds[BACKGROUND_FILES[trailName]] = background
+        (small and smallBackgrounds or backgrounds)[BACKGROUND_FILES[trailName]] = background
       end
       if background == nil or not registerBackgroundOverride() then
-        reportPictureFailure(trailName, "background")
+        reportPictureFailure(trailName, small and "background for small screens" or "background")
       end
     end)
   end

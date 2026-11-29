@@ -18,6 +18,7 @@ local scenario = require("customskirmishtrails.scenario")
 local unitlimits = require("customskirmishtrails.unitlimits")
 local markers = require("customskirmishtrails.markers")
 local route = require("customskirmishtrails.route")
+local screen = require("customskirmishtrails.screen")
 
 local REGISTRY = memory.REGISTRY
 local fetchCurrentTrail = memory.fetchCurrentTrail
@@ -185,6 +186,7 @@ local function readRouteFiles(trail, settings)
     or parsed.count > patches.CAPACITY[trail.name]
       and string.format("the route has %d missions; this trail can have at most %d", parsed.count,
         patches.CAPACITY[trail.name])
+    or not settingsModule.checkDoorArea(settings.path, parsed.positions, settings.visuals.iconSheet) and ""
   if problem then
     if problem ~= "" then
       log(WARNING, string.format("%s: %s; the trail's missions are not loaded",
@@ -204,6 +206,18 @@ local function readRouteFiles(trail, settings)
   settings.missions.files, settings.missions.mode = files, "json_folder"
   settings.positions, settings.missionKeys, settings.routeFiles = parsed.positions, parsed.keys, parsed
   return true
+end
+
+---The door positions of `trailName`'s `count` missions in the game's table, or nil.
+local function gamePositions(trailName, count)
+  local address = patches.positionTable(trailName)
+  if address == nil then return nil end
+  local positions = {}
+  for index = 1, count do
+    positions[index] = { x = core.readInteger(address + (index - 1) * 8),
+      y = core.readInteger(address + (index - 1) * 8 + 4) }
+  end
+  return positions
 end
 
 -- Trail sources ---------------------------------------------------------------------------
@@ -406,27 +420,25 @@ return {
       end
     end
 
-    local laidOut = false
+    local layouts = {}
     for _, trail in ipairs(TRAILS) do
       local settings = trailSettings[trail.name]
       missionCounts[trail.name] = patches.VANILLA_COUNT[trail.name]
       if settings ~= nil then
         patches.apply(trail.type .. " trail artwork", visuals.applyVisuals, trail.name, settings.visuals)
-        if settings.visuals.date ~= nil then
-          patches.apply(trail.type .. " trail date position", patches.setDatePosition, trail.name, settings.visuals.date)
-        end
         -- A source path is recorded only when its mission rows were loaded.
         if (sourcePaths[trail.name] ~= nil and trailEntries[trail.name] == nil)
             or (trail.name == "extremeTrail" and expandsExtreme and missionTables[trail.name] == nil) then
           trailSettings[trail.name], settings = nil, nil
         end
       end
+      local positions = nil
       if settings ~= nil then
         if settings.positions ~= nil then
           local applied, missionTable = patches.apply(trail.type .. " trail mission layout",
             patches.setMissionLayout, trail.name, settings.positions, missionTables[trail.name])
           if applied then
-            laidOut = true
+            positions = settings.positions
             missionCounts[trail.name] = #settings.positions
             if type(missionTable) == "number" then missionTables[trail.name] = missionTable end
           end
@@ -458,7 +470,7 @@ return {
         local pictures = false
         if settings.visuals.iconSheet ~= nil then
           local okMarkers, installed = pcall(markers.install, trail.name, settings.visuals.iconSheet,
-            missionCounts[trail.name], sides)
+            missionCounts[trail.name], sides, settings.visuals.smallIconSheet)
           if not okMarkers then
             log(WARNING, tostring(installed))
           end
@@ -473,11 +485,20 @@ return {
         if settings.hasAiMapping then
           interface.setAiAliases(trail.name, settings.aiMapping)
         end
+        if pictures and positions == nil then
+          positions = gamePositions(trail.name, missionCounts[trail.name])
+        end
+        if positions ~= nil or next(settings.visuals.layout) ~= nil then
+          local halves = {}
+          for index, position in ipairs(positions or {}) do
+            halves[index] = position.half or pictures and markers.HIT_HALF or patches.CLICK_HALF
+          end
+          layouts[trail.name] = { label = trail.type, positions = positions, halves = halves,
+            layout = settings.visuals.layout, small = pictures and settings.visuals.smallIconSheet ~= nil }
+        end
       end
     end
-    if laidOut then
-      patches.apply("Clicking missions at the bottom of the trail screen", patches.clickWholeTrailView)
-    end
+    patches.apply("Trail screen layout", screen.install, layouts)
     patches.apply("Custom trail start dates", patches.setStartDates, startDates)
 
     for trailName, entries in pairs(trailEntries) do
