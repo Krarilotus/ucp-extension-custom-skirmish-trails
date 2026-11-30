@@ -160,41 +160,61 @@ local function applyColors(entry, where)
   entry.num_players = last
 end
 
--- Text group 0xF5 holds the missions' names from these slots on. The game's map lists name its
--- own maps with the same texts, so a trail's names are set only while a trail view shows them.
-local NAME_TEXTS = 0xF5
+-- The trail screen and the trail briefing read a mission's name as the game text of its slot,
+-- FIRST_NAME_SLOT + mission - 1. Those reads take a trail's own names from NAME_TABLE
+-- (patches.redirectMissionNames); a slot without one keeps the game's text.
 local FIRST_NAME_SLOT = { firstEditionTrail = 0x01, warchestTrail = 0x33, extremeTrail = 0x51 }
--- text slot -> the trail's name for that mission
-local MISSION_NAMES = {}
-local namesShown = false
+local NAME_SLOTS = 0x51 + 30
+local NAME_TABLE = nil -- per slot, the address of the name in the game's encoding, or 0
+-- slot -> the name written there
+local NAMES = {}
+-- trail -> mission -> the map file the game's row named before the trail's
+local GAME_MAPS = {}
 
----Sets the name of `trail`'s mission `index` while the trail's views show the names.
-local function setMissionName(trail, index, name)
+local function nameTable()
+  if NAME_TABLE == nil then
+    NAME_TABLE = core.allocate(NAME_SLOTS * 4, true)
+  end
+  return NAME_TABLE
+end
+
+---Gives `trail`'s mission `index` the name `name` on the trail screen and in the trail briefing:
+---UTF-8, or with `raw` already in the game's encoding.
+local function setMissionName(trail, index, name, raw)
   local first = FIRST_NAME_SLOT[trail]
   if first == nil then
     error(string.format("unknown trail: %s", trail))
   end
   local slot = first + index - 1
-  MISSION_NAMES[slot] = name
-  if namesShown and modules.textResourceModifier.SetText ~= nil then
-    modules.textResourceModifier:SetText(NAME_TEXTS, slot, name)
-  end
+  if NAMES[slot] == name then return end
+  local modifier = modules.textResourceModifier
+  if not raw and modifier.TransformText == nil then return end
+  local text = raw and name or modifier:TransformText(name)
+  local address = core.allocate(#text + 1, true)
+  core.writeString(address, text)
+  core.writeInteger(nameTable() + slot * 4, address)
+  NAMES[slot] = name
 end
 
----Shows the trails' mission names (`show`) or the game's own texts in their slots.
-local function showMissionNames(show)
-  if show == namesShown then return end
-  namesShown = show
-  for slot, name in pairs(MISSION_NAMES) do
-    modules.textResourceModifier:SetText(NAME_TEXTS, slot, show and name or nil)
-  end
+---Makes the trail screen and the trail briefing read the trails' own mission names.
+local function redirectMissionNames()
+  return patches.redirectMissionNames(nameTable(), NAME_SLOTS)
 end
 
 local function commitEntry(addr, index, entry, trail)
   local offset = addr + 144 * (index - 1)
 
-  if entry.mission_name ~= nil then
+  -- The mission's name, else the name of its own map when it doesn't play the game's map of the row.
+  local rows = GAME_MAPS[trail] or {}
+  GAME_MAPS[trail] = rows
+  if rows[index] == nil then
+    local gameMap = core.readInteger(offset + ENTRY_OFFSETS["map_name"])
+    rows[index] = gameMap ~= 0 and core.readString(gameMap) or ""
+  end
+  if entry.mission_name ~= nil and entry.mission_name ~= "" then
     setMissionName(trail, index, entry.mission_name)
+  elseif entry.map_name ~= nil and entry.map_name ~= "" and entry.map_name:lower() ~= rows[index]:lower() then
+    setMissionName(trail, index, entry.map_name, true)
   end
 
   local mapName = entry.map_name --#:gsub("_", " ")
@@ -257,6 +277,6 @@ return {
   setStartGoods = startgoods.setStartGoods,
   setAiAliases = setAiAliases,
   setMissionName = setMissionName,
-  showMissionNames = showMissionNames,
+  redirectMissionNames = redirectMissionNames,
   STRING_ADDRESSES = STRING_ADDRESSES,
 }

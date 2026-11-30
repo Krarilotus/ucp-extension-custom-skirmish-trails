@@ -360,6 +360,58 @@ function patches.guarded(sites, install)
   error(err, 0)
 end
 
+-- The trail briefing ("brief", one read per trail and a second for the first trail) and the trail
+-- screen ("render", one per trail) read the selected mission's name: "push 0xF5 / [mov ecx,
+-- textManager] / call getText" (thiscall, the text's group and slot, ret 8). The game's map lists
+-- name its own maps with the same texts.
+local NAME_READ_SITES = {
+  { fn = "brief", offset = 0x4E5, bytes = "68 F5 00 00 00 E8 ? ? ? ?", call = 5 },
+  { fn = "brief", offset = 0x5F2, bytes = "68 F5 00 00 00 E8 ? ? ? ?", call = 5 },
+  { fn = "brief", offset = 0x6F7, bytes = "68 F5 00 00 00 E8 ? ? ? ?", call = 5 },
+  { fn = "brief", offset = 0x80B, bytes = "68 F5 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 10 },
+  { fn = "render", offset = 0x48F, bytes = "68 F5 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 10 },
+  { fn = "render", offset = 0x936, bytes = "68 F5 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 10 },
+  { fn = "render", offset = 0xDDF, bytes = "68 F5 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 10 },
+}
+
+---Makes the trail briefing and the trail screen read the missions' names from `names`: `slots`
+---addresses by text slot of names in the game's encoding, 0 for the game's own text.
+function patches.redirectMissionNames(names, slots)
+  local calls, getText = {}, nil
+  for index, site in ipairs(NAME_READ_SITES) do
+    local address = siteAddress(site, "the trail's mission names")
+    if address == nil then return false end
+    local call = address + site.call
+    local target = call + 5 + core.readInteger(call + 1)
+    if getText ~= nil and target ~= getText then
+      log(WARNING, string.format("unexpected game code for the trail's mission names at 0x%X", call))
+      return false
+    end
+    getText = target
+    calls[index] = { address = call, size = 5 }
+  end
+  -- the trail's name of the slot when it has one, otherwise the game's text
+  local code = {
+    0x8B, 0x44, 0x24, 0x08,       -- mov eax, [esp + 8] (the slot)
+    0x3D, core.itob(slots),       -- cmp eax, slots
+    0x73, 0x0E,                   -- jae game
+    0x8B, 0x04, 0x85, core.itob(names), -- mov eax, [eax*4 + names]
+    0x85, 0xC0,                   -- test eax, eax
+    0x74, 0x03,                   -- jz game
+    0xC2, 0x08, 0x00,             -- ret 8
+    0xE9,                         -- game: jmp getText
+  }
+  local size = core.calculateCodeSize(code) + 4
+  local stub = core.allocateCode(size)
+  table.insert(code, core.itob(core.getRelativeAddress(stub + size - 5, getText, -5)))
+  core.writeCode(stub, code)
+  patches.guarded(calls, function()
+    for _, call in ipairs(calls) do
+      core.writeCodeInteger(call.address + 1, core.getRelativeAddress(call.address, stub, -5))
+    end
+  end)
+end
+
 patches.NATIVE_CHICKENS = 3
 local chickenTable = nil
 
