@@ -3,10 +3,11 @@
 -- Invasion map from the editor (sync mode 0); "skirmish_scenario" is a skirmish game saved as a map
 -- and then edited as a scenario (sync mode 99). Both start the way Custom Scenarios -> Play a Map
 -- starts a map, so the map's events, goals, invasions, placed units and AI lords run as they do
--- from Play a Map, and the game's briefing follows. difficulty_scaling "none" skips Play a Map's
--- starting-army cut for one mission. The scenario the trail started ends as the trail's skirmish
--- mission: its end screen shows the skirmish statistics, and leaving it returns to the trail map
--- through the game's own trail code, which advances the trail after a win.
+-- from Play a Map, and the game's briefing follows; its Back returns to the trail screen, which
+-- ends the session. difficulty_scaling "none" skips Play a Map's starting-army cut for one
+-- mission. The scenario the trail started ends as the trail's skirmish mission: its end screen
+-- shows the skirmish statistics, and leaving it returns to the trail map through the game's own
+-- trail code, which advances the trail after a win.
 --
 -- The trail's Start records which mission it started (the session): its trail, number and map.
 -- The session holds while that map is played in this run of the game, through Restart and loaded
@@ -53,6 +54,12 @@ local SCANS = {
   -- lost screen's
   wonPrepare = "81 EC 04 01 00 00 A1 ? ? ? ? 33 C4 89 84 24 00 01 00 00 53 FF 15 ? ? ? ? 2B 05 ? ? ? ? 33 DB 83 3D ? ? ? ? 01 A3",
   lostPrepare = "53 FF 15 ? ? ? ? 2B 05 ? ? ? ? 33 DB 53 6A FF B9 ? ? ? ? A3 ? ? ? ? 89 1D ? ? ? ? 89 1D ? ? ? ? 89 1D ? ? ? ? 88 1D",
+  -- the briefing's click handler (cdecl, one int): in a single-player Play a Map game, Back
+  -- (BRIEFING_BACK) opens the Play a Map list
+  briefingClick = "83 EC 68 A1 ? ? ? ? 33 C4 89 44 24 64 56 33 F6 39 35 ? ? ? ? 0F 85 ? ? ? ? 8B 44 24 70 83 C0 04 83 F8 11",
+  -- the trail selection's click handler (cdecl, one int): SELECT_TRAIL opens a trail's screen, as
+  -- leaving a trail mission's end screen does
+  selectTrail = "8B 44 24 04 83 F8 FF 75 0F 6A 00 6A 29 B9 ? ? ? ? E8 ? ? ? ? C3 53 56 BE 01 00 00 00 3B C6",
 }
 -- with operands
 local EXTRACTS = {
@@ -91,6 +98,9 @@ local RESTART_VIEW = 0x31
 local SAVE_LOADED_OFFSET = 0x2A
 local SAVE_LOADED_SIZE = 6
 local DESCRIPTION_SIZE = 1000 -- the text buffer, with its final 0
+local BRIEFING_CLICK_SIZE = 8 -- sub esp, 0x68 / mov eax, [cookie]
+local BRIEFING_BACK = { [12] = true, [13] = true }
+local SELECT_TRAIL = { firstEditionTrail = 1, warchestTrail = 3, extremeTrail = 4 }
 
 -- The end screens' Prepare reads the game mode: the mission finished screen's skips Play a Map's
 -- score file for a skirmish ("cmp [gameMode], 3 / je"), the game lost screen's picks the campaign's
@@ -314,6 +324,8 @@ local function resolve()
     header = header,
     launcher = core.exposeCode(found.launcher.address, 1, 0),
     customScenarios = core.exposeCode(found.customScenarios.address, 1, 0),
+    briefingClick = found.briefingClick.address,
+    selectTrail = core.exposeCode(found.selectTrail.address, 1, 0),
     listPrepare = list.address,
     listFrame = found.listFrame.address,
     saveLoaded = found.saveRead.address + SAVE_LOADED_OFFSET,
@@ -969,6 +981,22 @@ local function installHeaderKeep(b)
   assert(original ~= nil, "the map header reader has no original handler")
 end
 
+---Back on the briefing of the session's mission ends the session and opens its trail's screen
+---instead of the Play a Map list.
+local function installBriefingBack(b)
+  local original
+  original = core.hookCode(function(item)
+    local current = BRIEFING_BACK[item] and session() or nil
+    if current ~= nil and core.readInteger(b.gameMode) == GAME_MODE_SCENARIO then
+      setSession()
+      b.selectTrail(SELECT_TRAIL[current.trailName])
+      return 0
+    end
+    return original(item)
+  end, b.briefingClick, 1, 0, BRIEFING_CLICK_SIZE)
+  assert(original ~= nil, "the briefing's click handler has no original handler")
+end
+
 ---Starts `entry` (`trailName` mission `index`) when it is a scenario mission. Returns true when
 ---the trail's own skirmish setup must not run: the scenario started, or it can't start (switched
 ---off, invalid map name, not open yet, troop limit unavailable).
@@ -1133,6 +1161,7 @@ function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
       { address = result.listFrame, size = 6 },
       { address = result.wonPrepare, size = WON_PREPARE_SIZE },
       { address = result.lostPrepare, size = LOST_PREPARE_SIZE },
+      { address = result.briefingClick, size = BRIEFING_CLICK_SIZE },
     }
     patches.guarded(sites, function()
       installSameMap(result)
@@ -1141,6 +1170,7 @@ function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
       installSessionEnd(result)
       installEndScreens(result)
       installListStart(result)
+      installBriefingBack(result)
     end)
   end)
   if not installed then return false, true end
