@@ -85,7 +85,7 @@ Choose a trail settings JSON as the trail source to use mission JSONs. The setti
 Relative paths in the file are taken from the file's own folder.
 
 ## Mission data: csv file and mission files
-The csv templates in `resources/trails/` have every csv column, one line per mission of the game's trails. `text_description_line_01` to `_08` are the briefing's lines; a `trade_` column with a good's name (for example `trade_spear`) turns trading that good off or on.
+The csv templates in `resources/trails/` have every csv column, one line per mission of the game's trails. `text_description_line_01` to `_08` are the briefing's lines; a `trade_` column with a good's name (for example `trade_spear`) turns trading that good off or on. `mission_name` is shown on the trail screen and in the trail's briefing; the game's map lists keep the game's own map names.
 
 **Write mission files; no csv is needed.** With `"trail_missions": { "base_name": "missions/my_trail", "data_mode": "json_folder" }`, a trail needs only its trail settings file and the mission files `missions/my_trail/my_trail_mission_01.json`, `..._02.json`, ... (numbered without gaps; a route's `mission` is that number). A route of mission files names each file itself instead (see Trail route). The game loads the mission files at every start.
 

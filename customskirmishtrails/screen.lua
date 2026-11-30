@@ -15,6 +15,8 @@ local screen = {}
 -- "mov eax, [esi + 0xC] / call eax", the view in ESI. The trail screen's prepare is "open".
 local VIEW_PREPARE_SITE = { fn = "menuview", offset = 0x36, bytes = "8B 46 0C FF D0" }
 local VIEW_PREPARE_OFFSET = 0xC
+-- A view's render function: the trail screen's is "render", the trail briefing's "brief".
+local VIEW_RENDER_OFFSET = 0x14
 
 -- A screen smaller than the background shows the trail's picture of 800 x 600, the background
 -- scaled by 800 / 1024 = 600 / 768.
@@ -26,6 +28,24 @@ local BUTTONS = { chicken = { 185, 185 }, back = { 180, 180 }, next = { 180, 180
 -- trailName -> { label, positions, halves, layout, small, positionTable, boxes, shifts }
 local trails = {}
 local native = nil
+-- the callbacks of opening views, once the detour is in place
+local viewOpeners = nil
+
+---Detours the call of a view's prepare function, once; false when the game code is not found.
+local function hookViews()
+  if viewOpeners == nil then
+    local site = patches.siteAddress(VIEW_PREPARE_SITE, "menu views")
+    if site == nil then return false end
+    viewOpeners = {}
+    core.detourCode(function(registers)
+      for _, opened in ipairs(viewOpeners) do
+        opened(registers.ESI)
+      end
+      return registers
+    end, site, 5)
+  end
+  return true
+end
 
 local function scaled(point)
   return { x = math.floor((point.x + OFFSET.x) * SCALE + 0.5), y = math.floor((point.y + OFFSET.y) * SCALE + 0.5) }
@@ -147,9 +167,8 @@ end
 ---opens. Call while extensions are enabled.
 function screen.install(layouts)
   if next(layouts) == nil and not visuals.hasScreenPictures() then return end
-  local site = patches.siteAddress(VIEW_PREPARE_SITE, "the trail screen")
   local open = patches.functionAddress("open")
-  if site == nil or open == nil or not memory.bindTrailType() then return false end
+  if not hookViews() or open == nil or not memory.bindTrailType() then return false end
   native = { origin = patches.viewOrigin(), menu = patches.trailMenu() }
   if native.origin == nil or native.menu == nil then return false end
 
@@ -189,14 +208,25 @@ function screen.install(layouts)
     end)
   end
 
-  core.detourCode(function(registers)
-    local opening = core.readInteger(registers.ESI + VIEW_PREPARE_OFFSET) == open
+  table.insert(viewOpeners, function(view)
+    local opening = core.readInteger(view + VIEW_PREPARE_OFFSET) == open
     onOpen(opening and memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)] or nil)
-    return registers
-  end, site, 5)
+  end)
   if visuals.hasAnimation() then
     patches.apply("Trail chicken animation", markers.onFrame, visuals.tick)
   end
+end
+
+---Calls `callback(shown)` whenever a menu view opens, before it prepares: `shown` is true for the
+---trail screen and the trail briefing, which show the missions' names. Call while extensions are
+---enabled; false when the game code is not found.
+function screen.onMissionViews(callback)
+  local render, brief = patches.functionAddress("render"), patches.functionAddress("brief")
+  if render == nil or brief == nil or not hookViews() then return false end
+  table.insert(viewOpeners, function(view)
+    local drawn = core.readInteger(view + VIEW_RENDER_OFFSET)
+    callback(drawn == render or drawn == brief)
+  end)
 end
 
 return screen

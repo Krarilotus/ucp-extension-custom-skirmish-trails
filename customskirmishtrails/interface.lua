@@ -160,25 +160,43 @@ local function applyColors(entry, where)
   entry.num_players = last
 end
 
+-- Text group 0xF5 holds the missions' names from these slots on. The game's map lists name its
+-- own maps with the same texts, so a trail's names are set only while a trail view shows them.
+local NAME_TEXTS = 0xF5
+local FIRST_NAME_SLOT = { firstEditionTrail = 0x01, warchestTrail = 0x33, extremeTrail = 0x51 }
+-- text slot -> the trail's name for that mission
+local MISSION_NAMES = {}
+local namesShown = false
+
+---Sets the name of `trail`'s mission `index` while the trail's views show the names.
+local function setMissionName(trail, index, name)
+  local first = FIRST_NAME_SLOT[trail]
+  if first == nil then
+    error(string.format("unknown trail: %s", trail))
+  end
+  local slot = first + index - 1
+  MISSION_NAMES[slot] = name
+  if namesShown and modules.textResourceModifier.SetText ~= nil then
+    modules.textResourceModifier:SetText(NAME_TEXTS, slot, name)
+  end
+end
+
+---Shows the trails' mission names (`show`) or the game's own texts in their slots.
+local function showMissionNames(show)
+  if show == namesShown then return end
+  namesShown = show
+  for slot, name in pairs(MISSION_NAMES) do
+    modules.textResourceModifier:SetText(NAME_TEXTS, slot, show and name or nil)
+  end
+end
+
 local function commitEntry(addr, index, entry, trail)
   local offset = addr + 144 * (index - 1)
 
-  local missionName = entry.mission_name
-  if missionName ~= nil and modules.textResourceModifier.SetText ~= nil then
-    if trail == "firstEditionTrail" then
-      -- first edition
-      modules.textResourceModifier:SetText(0xF5, 0x01 + (index - 1), missionName)      
-    elseif trail == "warchestTrail" then
-      -- warchest
-      modules.textResourceModifier:SetText(0xF5, 0x33 + (index - 1), missionName)
-    elseif trail == "extremeTrail" then
-      -- extreme
-      modules.textResourceModifier:SetText(0xF5, 0x51 + (index - 1), missionName)  
-    else 
-      error(string.format("unknown trail: %s", trail))
-    end  
+  if entry.mission_name ~= nil then
+    setMissionName(trail, index, entry.mission_name)
   end
-  
+
   local mapName = entry.map_name --#:gsub("_", " ")
   if mapName ~= nil and STRING_ADDRESSES[mapName] == nil then
     local mapNameAddress = core.allocate(mapName:len() + 1, true)
@@ -238,5 +256,7 @@ return {
   hasAi = hasAi,
   setStartGoods = startgoods.setStartGoods,
   setAiAliases = setAiAliases,
+  setMissionName = setMissionName,
+  showMissionNames = showMissionNames,
   STRING_ADDRESSES = STRING_ADDRESSES,
 }

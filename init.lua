@@ -443,13 +443,10 @@ return {
             missionCounts[trail.name] = #settings.positions
             if type(missionTable) == "number" then missionTables[trail.name] = missionTable end
           end
-          -- Extreme missions past the game's 20 have no name in the game's texts; a csv
+          -- Extreme missions past the game's 20 name slots of the game's multiplayer maps; a csv
           -- line's mission_name replaces this one
           for index = patches.VANILLA_COUNT[trail.name] + 1, missionCounts[trail.name] do
-            local modifier = modules.textResourceModifier
-            if modifier.SetText ~= nil then
-              modifier:SetText(0xF5, 0x51 + (index - 1), string.format("Mission %d", index))
-            end
+            interface.setMissionName(trail.name, index, string.format("Mission %d", index))
           end
         end
         local year = settings.startingYear
@@ -503,6 +500,9 @@ return {
       end
     end
     patches.apply("Trail screen layout", screen.install, layouts)
+    if (next(trailEntries) ~= nil or expandsExtreme) and modules.textResourceModifier.SetText ~= nil then
+      patches.apply("Trail mission names", screen.onMissionViews, interface.showMissionNames)
+    end
     patches.apply("Custom trail start dates", patches.setStartDates, startDates)
     if next(chickenMonths) ~= nil then
       patches.apply("Custom trail chicken months", patches.setChickenMonths, chickenMonths)
