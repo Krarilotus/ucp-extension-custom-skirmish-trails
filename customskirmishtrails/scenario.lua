@@ -94,6 +94,13 @@ local HEADER_SIZE = 6 -- sub esp, 0x458
 local ARMY_CUT_JE_OFFSET = 0x0F
 local RESTART_CALL_END = 15 -- the end of the restart AOB's call, from which its operand counts
 local TRAIL_BRIEFING_VIEW = 0x38 -- the trail's mission briefing (CrusadeMissionIntro)
+-- The Play a Map list's selection, which the map previews of other screens also read. The list's
+-- Prepare sets the selected row to -1 ("mov [row], eax") and empties the selected map's name
+-- ("mov byte [name], bl"); reading the maps in its DoEveryFrame sets the scroll offset to 0 and
+-- the row to -1 ("mov [scroll], edx / mov [row], -1").
+local LIST_ROW_SITE = { offset = 0x5F, bytes = "A3 ? ? ? ?" }
+local LIST_NAME_SITE = { offset = 0x64, bytes = "88 1D ? ? ? ?" }
+local LIST_SCROLL_SITE = { offset = 0x222, bytes = "89 15 ? ? ? ? C7 05 ? ? ? ? FF FF FF FF" }
 local RESTART_VIEW = 0x31
 local SAVE_LOADED_OFFSET = 0x2A
 local SAVE_LOADED_SIZE = 6
@@ -835,8 +842,31 @@ local function start(trailName, index, entry, fileName)
     launch(b, mission, LAUNCH_RESTART)
     return
   end
+  -- The briefing shows the door's preview until it closes. The list's selection still names the
+  -- map selected last, so it is emptied here as the list empties it when it opens.
+  local selection = b.listSelection
+  if selection ~= nil then
+    core.writeInteger(selection.row, -1)
+    core.writeInteger(selection.scroll, 0)
+    core.writeByte(selection.name, 0)
+  end
   b.customScenarios(PLAY_A_MAP)
   pending = mission
+end
+
+---The addresses of the Play a Map list's selection (row, scroll offset, name of the selected map)
+---from its Prepare and its DoEveryFrame; false when their code is not as expected.
+local function bindListSelection(b)
+  local rowSite = b.listPrepare + LIST_ROW_SITE.offset
+  local nameSite = b.listPrepare + LIST_NAME_SITE.offset
+  local scrollSite = b.listFrame + LIST_SCROLL_SITE.offset
+  if not patches.matches(rowSite, LIST_ROW_SITE.bytes) or not patches.matches(nameSite, LIST_NAME_SITE.bytes)
+      or not patches.matches(scrollSite, LIST_SCROLL_SITE.bytes)
+      or core.readInteger(scrollSite + 8) ~= core.readInteger(rowSite + 1) then
+    return false
+  end
+  b.listSelection = { row = core.readInteger(rowSite + 1), scroll = core.readInteger(scrollSite + 2),
+    name = core.readInteger(nameSite + 2) }
 end
 
 local reportedLaunchFailures = {}
@@ -1174,6 +1204,7 @@ function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
     end)
   end)
   if not installed then return false, true end
+  patches.apply("Door previews at a scenario mission's Start", bindListSelection, result)
   bindings = result
   return true, true
 end
