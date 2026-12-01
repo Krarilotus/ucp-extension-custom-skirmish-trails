@@ -378,6 +378,15 @@ local ALLOW_NIL = {
   ["tradeable_ironarmor"] = true,
 }
 
+for _, name in ipairs(require("customskirmishtrails.buildings").NAMES) do
+  if name then
+    local column = "buildable_" .. name
+    table.insert(HEADERS_EXTRA, column)
+    HEADERS_TYPES[column] = "binary"
+    ALLOW_NIL[column] = true
+  end
+end
+
 local function readBytes(path)
   local opened, handle, err = pcall(io.open, path, "rb")
   if not opened or handle == nil then return nil, opened and err or handle end

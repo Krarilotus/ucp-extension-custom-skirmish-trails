@@ -36,7 +36,7 @@ Trail missions with a custom map name can only start when the game can open that
 - `scenario`: the mission's map is a custom scenario made as one, for example an Invasion map made in the map editor. It starts the way Custom Scenarios → Play a Map starts it, so its events, goals, invasions, placed units and AI lords run as the map has them. For an Invasion map the game then shows its own briefing, as it does for Play a Map; its Back returns to the trail screen.
 - `skirmish_scenario`: the mission's map is a skirmish game saved and turned into a map, then edited as a scenario. It starts as a `scenario` does and then plays as a skirmish mission of the trail (see below).
 
-A `scenario` or `skirmish_scenario` mission only needs `map_name`, `mission_name` and the 8 description lines of the trail's briefing; the other columns are not used. The game stores in the map whether it was saved from a skirmish; when that doesn't match the `mission_type`, the log says so, and the trail keeps the mission as it keeps a `scenario`. Other values of `mission_type` are reported in the log, and such a mission doesn't start.
+A `scenario` or `skirmish_scenario` mission only needs `map_name`, `mission_name` and the 8 description lines of the trail's briefing; of the other columns, only those below and the `buildable_` columns (see [Buildings](#buildings-buildable_)) are used. The game stores in the map whether it was saved from a skirmish; when that doesn't match the `mission_type`, the log says so, and the trail keeps the mission as it keeps a `scenario`. Other values of `mission_type` are reported in the log, and such a mission doesn't start.
   - **The map** is looked up like any other map: in the game's `maps` folder, the Documents `Maps` folder, or an extra map folder a plugin registered with the files module. `map_name` is a file name without folders, with or without `.map`, of at most 200 bytes. Letters such as `ü` are fine (they are written in their Latin-1 form, as the files module reads them); letters outside Latin-1 are not. Choose a map that Play a Map can start.
   - **The briefing's lords:** the trail's briefing shows the AI lords and teams the map sets, as the skirmish briefing does. They fill `player2` .. `player8` and `team1` .. `team8` where the mission leaves them empty or the slot lies past `num_players` (the mission's own values win), and `num_players` grows to the map's last AI lord. The map is read once: when the trail's missions are loaded or, for a map whose date comes later, when its briefing first opens after that date. These columns don't change the scenario itself.
   - **Briefing text:** the optional column `scenario_briefing` (`"scenario_briefing"` in a mission file) is the game's briefing text for this mission, shown instead of the map's own description in the game's briefing. A language file can give it in each game language, so one map serves every language. It is written in the game's text encoding and cut to 999 bytes. The objectives come from the map as before and follow the game language. Empty keeps the map's text.
@@ -62,6 +62,15 @@ In a mission file `unit_limit` is an object, and left out for `native`:
 ```
 
 The limit is never higher than the game's skirmish formula for the living lords (also in scenario missions, where the game has none), for example at most 2360 with one living lord in Crusader. In a scenario mission the living lords are the lords of the map's players that are still alive. Placed and AI units share the game's unit pool, so a limit doesn't guarantee room for the player's troops. The limit is worked out each tick from the mission being played (a skirmish mission: the game's trail state; a scenario mission: the scenario the trail started, see above); outside trail missions the game's own limit is used. A mission with a limit doesn't start when the game code for it is not found. The AI's troops are not limited by it.
+
+## Buildings (`buildable_`)
+A map keeps which buildings can be built in it. The optional columns `buildable_<building>` (in a mission file `"buildable": { "<building>": 1 }`) change that for this mission: `1` makes the building available, `0` forbids it, empty keeps the map's choice. They apply to every mission type and on Restart. The game keeps the list in its saves, so a loaded save of the mission keeps it too. A building name this version doesn't know is reported in the log; when the game code for it is not found, the mission starts with the map's buildings.
+
+The buildings: `lookout_tower`, `perimeter_turret`, `defense_turret`, `square_tower`, `round_tower`, `stone_wall`, `low_wall`, `barracks`, `mercenary_post`, `armory`, `small_wooden_gatehouse`, `small_stone_gatehouse`, `large_stone_gatehouse`, `moat`, `drawbridge`, `brazier`, `killing_pits`, `pitch_ditch`, `caged_war_dogs`, `stables`, `engineers_guild`, `tunnelers_guild`, `oil_smelter`, `well`, `water_pot`, `catapult`, `trebuchet`, `siege_tower`, `battering_ram`, `portable_shield`, `mangonel`, `ballista`, `stockpile`, `quarry`, `iron_mine`, `pitch_rig`, `marketplace`, `blacksmiths_workshop`, `armorers_workshop`, `tanners_workshop`, `fletchers_workshop`, `poleturners_workshop`, `hunters_post`, `wheat_farm`, `apple_orchard`, `hops_farm`, `dairy_farm`, `granary`, `mill`, `bakery`, `brewery`, `inn`, `woodcutters_hut`, `hovel`, `apothecary`, `chapel`, `church`, `cathedral`, `good_things`, `bad_things`, `fire_ballista`.
+
+```json
+"buildable": { "hunters_post": 1, "mercenary_post": 0 }
+```
 
 ## Files the game writes
 The game writes only into the module's user data folder, `ucp/userdata/custom-skirmish-trails/` in the game's user folder (UCP framework 3.0.8 or later), never into a trail's folder. Each file is written to a temporary file first, which then replaces it, so a failed write keeps the previous file. A character other than letters, digits, `.`, `_`, `~` and `-` in a file name is written as `-`.
@@ -93,7 +102,7 @@ A mission file (format 1, `resources/mission.schema.json`) holds the same data a
 - `mission_name` and `text_description` (a list of the 8 lines) at the top;
 - `advantage` (`human_large`, `human_small`, `neutral`, `ai_small`, `ai_large`; the csv's fairness 1-5) and `start_mode` (`normal`, `crusader`, `deathmatch`; the csv's start_levels 1-3). Numbers work too;
 - `players`: one entry per player, so their number is the mission's number of players. `players[0]` is the human player: it may have `lord` and `skip_start_units`, never `ai`. The others always have `ai`, never `lord`. All have `name`, `start_position`, `team`, `aiv_type` and `gold` as needed, and AI players `color`;
-- `producible`, `recruitable`, `resources`, `tradeable`: the csv's prefixed columns as objects;
+- `producible`, `recruitable`, `resources`, `tradeable`, `buildable`: the csv's prefixed columns as objects;
 - `icon`: `locked`, `available`, `won` and `hover`, the csv's `icon_locked`, `icon_available`, `icon_won` and `icon_hover` (door pictures, each optional, see below);
 - `unit_limit`: an object, see Troop limits;
 - `extra`: any csv value that has no place above, so that nothing gets lost. A conflicting value in `extra` takes precedence and logs a warning before it can be written to CSV.
@@ -263,25 +272,32 @@ A node has:
   be passed. A node is passed once it is won; a main node also when a chicken skipped it.
 - `unlock`: a condition on the results of wins, see below.
 - `reward`: `{ "chickens": n }`, see below.
-- `end`: `true` for the node whose win finishes the trail. Without it, the end is the one main node
-  that no other node requires (a route by number: its last mission). Nothing can require the end.
+- `end`: `true` for a main node whose win ends the trail: the game plays its end of the trail, and
+  the trail screen shows "trail finished". Several nodes can be ends, one per ending (parallel
+  paths, see Door pictures); winning any of them finishes the trail. Nothing can require an end.
+  Without `"end": true`, the end is the one main node that no other node requires (a route by
+  number: its last mission). `"end": false` keeps a node from being that end. When no node is left,
+  the trail has no end yet, for example a trail that gets one more mission each day: winning its
+  last mission returns to the trail screen as other wins do, and a chicken still can't skip it.
 - Other fields of a node are not used.
 
 A node can be played once its `requires` and `requires_any` are passed, its `unlock` holds and its
 door is open (date and map), and played again after that. After a win or a chicken, the trail map
 selects the first main mission in the trail's order that can be played.
 
-**The order.** The game keeps a trail as rows in order and ends it when its last row is won. With
-files, Trails gives every node its row: the main nodes in the order their `requires` allow (by id
-where several could go), then the side nodes, and the end last. The game loads the node files in
-that order. The route gives the positions;
+**The order.** The game keeps a trail as rows in order and ends it when its last row is won; the
+ends are the last rows. With files, Trails gives every node its row: the main nodes in the order
+their `requires` allow (by id where several could go), then the side nodes, and the ends last (by
+id). The game loads the node files in that order. The route gives the positions;
 `trail_mission_positions` is not used. A mission file holds the mission as in a numbered folder,
 `icon` included.
 
-**The game's furthest mission** is the first main mission in that order that isn't passed. Every
+**The game's furthest mission** is the first main mission in that order that isn't passed, and
+past the last mission once an end is won. Every
 mission before it is passed or a side mission, so the game's own displays, the chicken count and
 the progress file of `trail_id` keep working. A chicken skips that mission (also when its `requires` or
-`unlock` don't hold yet); it can't skip the end.
+`unlock` don't hold yet); it can't skip the last mission, and skipping another end doesn't end the
+trail.
 
 **Door pictures** (`mission_icons`, see above) are needed for a route with side missions or
 parallel paths, and every mission that isn't a chain mission needs its `available` picture. Without
@@ -293,8 +309,9 @@ chain missions and rewards needs no pictures.
 **A route by number.** A node can name its mission by its number in the mission data (`"mission": 5`,
 its csv line or numbered mission file) instead of a file; such a route keeps the trail's mission data,
 positions and language keys. Missions it doesn't name are main missions. A main mission without
-`requires` and `requires_any` follows the main mission before it, so a route that only adds side
-missions reads as before. The end is the trail's last mission, which must be a main mission.
+`requires` and `requires_any` follows the main mission before it that isn't an end, so a route that
+only adds side missions reads as before. The ends are main missions and the trail's last missions:
+its last mission, or the missions marked `"end": true`.
 
 ```json
 "trail_route": {

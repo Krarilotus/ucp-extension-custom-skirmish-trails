@@ -28,6 +28,7 @@ local memory = require("customskirmishtrails.memory")
 local unitlimits = require("customskirmishtrails.unitlimits")
 local description = require("customskirmishtrails.description")
 local common = require("customskirmishtrails.common")
+local buildings = require("customskirmishtrails.buildings")
 
 local scenario = {}
 
@@ -83,6 +84,10 @@ local EXTRACTS = {
   -- buffer while the flag is 0, and the index's text otherwise.
   description = "6A 04 68 I(? ? ? ?) 57 E8 ? ? ? ? 6A 04 68 ? ? ? ? 57 E8 ? ? ? ? 8B 44 24 28 8B 4C 24 2C"
     .. " 83 C0 F8 50 51 57 E8 ? ? ? ? 8B 54 24 38 83 C4 24 68 I(? ? ? ?) 52 B9",
+  -- the skirmish start, once the map has loaded: "mov ecx, units / mov [syncMode], edx / call
+  -- countDeer (thiscall) / mov ecx, x / mov [deer], eax". Unless the sync mode is 0, the build menu
+  -- offers the hunter's post only while deer is nonzero; maps and saves keep deer.
+  deer = "B9 I(? ? ? ?) 89 15 ? ? ? ? E8 ? ? ? ? B9 ? ? ? ? A3 I(? ? ? ?)",
 }
 
 -- the map header reader (thiscall, one int) of the screens that preview a map or a save: it copies
@@ -93,6 +98,7 @@ local HEADER_SIZE = 6 -- sub esp, 0x458
 
 local ARMY_CUT_JE_OFFSET = 0x0F
 local RESTART_CALL_END = 15 -- the end of the restart AOB's call, from which its operand counts
+local DEER_CALL_END = 16 -- the end of the deer AOB's call
 local TRAIL_BRIEFING_VIEW = 0x38 -- the trail's mission briefing (CrusadeMissionIntro)
 -- The Play a Map list's selection, which the map previews of other screens also read. The list's
 -- Prepare sets the selected row to -1 ("mov [row], eax") and empties the selected map's name
@@ -321,8 +327,11 @@ local function resolve()
   end
   local list = found.listPrepare
   local gameMode = core.readInteger(branch + 1)
-  -- the list and the end screens must name the same sync mode, human slot and game mode
-  if core.readInteger(syncModeSite + 1) ~= list[1] or core.readInteger(winnersSite + 1) ~= list[2]
+  local deer = found.deer
+  -- the list, the skirmish start and the end screens must name the same sync mode, human slot and
+  -- game mode
+  if core.readInteger(syncModeSite + 1) ~= list[1] or core.readInteger(deer.address + 7) ~= list[1]
+      or core.readInteger(winnersSite + 1) ~= list[2]
       or core.readInteger(wonMode + 2) ~= gameMode or core.readInteger(lostMode + 2) ~= gameMode then
     log(WARNING, "the game's mode and player slot don't match; scenario missions are switched off")
     return nil
@@ -352,6 +361,10 @@ local function resolve()
     armyCutSkip = jeSite + 6 + core.readInteger(jeSite + 2),
     descriptionFlag = found.description[1],
     descriptionText = found.description[2],
+    units = deer[1],
+    countDeer = core.exposeCode(deer.address + DEER_CALL_END + core.readInteger(deer.address + DEER_CALL_END - 4),
+      1, 1),
+    deer = deer[2],
   }
 end
 
@@ -796,6 +809,7 @@ local function launch(b, mission, how)
   core.writeInteger(b.difficulty, DIFFICULTY_NORMAL)
   b.launcher(how)
   patches.moveScenarioDate(mission.trailName, mission.index)
+  buildings.apply(mission.entry)
   -- scenario_briefing: the mission's own briefing text instead of the map's description
   local briefing = mission.entry.scenario_briefing
   if type(briefing) == "string" and briefing ~= "" then
@@ -809,6 +823,7 @@ local function launch(b, mission, how)
       mission.trailName, mission.index, missionType, mission.fileName, syncMode))
   elseif missionType == "skirmish_scenario" then
     selectTrailMission(mission.trailName, mission.index)
+    core.writeInteger(b.deer, b.countDeer(b.units))
   end
   core.writeInteger(b.menuSwitchDelay, 0)
 end
@@ -904,6 +919,19 @@ local function installListStart(b)
   end, b.listFrame, 6)
 end
 
+---The trail and mission the game's trail state names, when that mission is a skirmish_scenario
+---playing the chosen map; else nil and the state found.
+local function trailStateMission()
+  local ok, isTrail, _, trailName, mission = pcall(memory.fetchCurrentTrail)
+  local missions = ok and isTrail and trailOf(trailName) or nil
+  local entry = missions and missions[mission] or nil
+  if scenario.missionType(entry) ~= "skirmish_scenario" or not scenario.isPlayedMission(entry) then
+    return nil, string.format("trail %s %s mission %s map '%s'", tostring(isTrail), tostring(trailName),
+      tostring(mission), tostring(entry and entry.map_name))
+  end
+  return trailName, mission
+end
+
 ---The trail and mission of the scenario played, or nil and the check that failed. It is the
 ---session's mission while the chosen map name is the session's map. Otherwise a skirmish map (sync
 ---99) is the trail mission the game's trail state names, when that mission is a skirmish_scenario
@@ -923,12 +951,9 @@ local function playedMission()
   if syncMode ~= SYNC_MODE_SKIRMISH then
     return nil, sessionCheck
   end
-  local ok, isTrail, _, trailName, mission = pcall(memory.fetchCurrentTrail)
-  local missions = ok and isTrail and trailOf(trailName) or nil
-  local entry = missions and missions[mission] or nil
-  if scenario.missionType(entry) ~= "skirmish_scenario" or not scenario.isPlayedMission(entry) then
-    return nil, string.format("%s, trail %s %s mission %s map '%s'", sessionCheck, tostring(isTrail),
-      tostring(trailName), tostring(mission), tostring(entry and entry.map_name))
+  local trailName, mission = trailStateMission()
+  if trailName == nil then
+    return nil, sessionCheck .. ", " .. mission
   end
   return trailName, mission
 end
@@ -981,6 +1006,25 @@ local function installEndScreens(b)
   end, b.lostPrepare, LOST_PREPARE_SIZE)
 end
 
+---A save keeps the deer count its skirmish start took. A loaded save of a trail skirmish_scenario
+---(the session's mission, or the one the trail state names) whose count is 0 gets its deer counted
+---as that start does.
+local function recountDeer(b)
+  if core.readInteger(b.deer) ~= 0 then
+    return
+  end
+  local current = session()
+  local skirmishScenario
+  if current ~= nil then
+    skirmishScenario = scenario.missionType(current.entry) == "skirmish_scenario"
+  else
+    skirmishScenario = trailStateMission() ~= nil
+  end
+  if skirmishScenario then
+    core.writeInteger(b.deer, b.countDeer(b.units))
+  end
+end
+
 ---Opening the Play a Map list ends the session, and so does loading a save of another map.
 local function installSessionEnd(b)
   local clear = {
@@ -989,12 +1033,13 @@ local function installSessionEnd(b)
     0xC6, 0x05, core.itob(b.cap), 0x00,      -- mov byte [cap], 0
   }
   core.insertCode(b.listPrepare, 6, { clear }, nil, "after")
-  core.insertCode(b.saveLoaded, SAVE_LOADED_SIZE, {
-    core.callTo(b.sameMap),
-    0x0F, 0x84, core.relTo("keep", -4),      -- je keep
-    clear,
-    "keep",
-  }, nil, "after")
+  core.detourCode(function(registers)
+    if (core.readString(b.chosenMap) or "") ~= (core.readString(b.trailMap) or "") then
+      setSession()
+    end
+    recountDeer(b)
+    return registers
+  end, b.saveLoaded, SAVE_LOADED_SIZE)
 end
 
 ---Previews of a map or a save (the trail roster, the Load screen) put the map name stored in that
