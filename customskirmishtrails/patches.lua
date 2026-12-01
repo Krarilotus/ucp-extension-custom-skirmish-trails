@@ -95,6 +95,9 @@ local COUNT_SITES = {
   { fn = "restart", offset = 0x2F3, trail = "extremeTrail", value = "N", bytes = "83 F8 14", immOffset = 2, immSize = 1, old = 0x14 },
   { fn = "restart", offset = 0x31B, trail = "warchestTrail", value = "N", bytes = "83 F8 1E", immOffset = 2, immSize = 1, old = 0x1E },
   { fn = "restart", offset = 0x33F, trail = "firstEditionTrail", value = "N", bytes = "83 F8 32", immOffset = 2, immSize = 1, old = 0x32 },
+  -- The date recompute's Extreme loop (five rows a step) and the date of the row it stops at.
+  { fn = "dates", offset = 0x47A, trail = "extremeTrail", value = "N", bytes = "83 FE 14", immOffset = 2, immSize = 1, old = 0x14 },
+  { fn = "dates", offset = 0x497, trail = "extremeTrail", value = "N", bytes = "83 FE 14", immOffset = 2, immSize = 1, old = 0x14 },
   -- The vanilla code compares the Extreme trail's furthest mission with 30 here, a leftover
   -- that never matched with 20 missions. With a mission count of our own it gets that count.
   { fn = "render", offset = 0xF8C, trail = "extremeTrail", value = "N", bytes = "83 3D ? ? ? ? 1E", immOffset = 6, immSize = 1, old = 0x1E },
@@ -228,7 +231,8 @@ local MAP_DATE_SITES = {
 }
 local MAP_STATE = { start = 0x80, count = 0x5AC, copy = 0x14540, events = 0x5B0, stride = 0xE4, invasionYear = 0x7C }
 local INVASION = 1
--- The trail's Start: "mov ecx, [selected*4 + missionDates]" for each trail, and the game's date and
+-- The trail's Start: "mov ecx, [selected*4 + missionDates] / mov [missionStart], ecx" for each trail
+-- (a win counts the mission's months from missionStart), and the game's date and
 -- start date set from the selected mission's: "mov [year], eax / mov [month], edx / mov [startYear],
 -- eax / mov [startMonth], edx".
 local MISSION_DATE_SITES = {
@@ -237,7 +241,7 @@ local MISSION_DATE_SITES = {
   extremeTrail = { fn = "setup", offset = 0x1D1, bytes = "8B 0C 85 ? ? ? ? 89 0D" },
 }
 local GAME_DATE_SITE = { fn = "setup", offset = 0x238, bytes = "A3 ? ? ? ? 89 15 ? ? ? ? A3 ? ? ? ? 89 15 ? ? ? ?" }
-local scenarioDates = nil -- { trails, missions, year, month, startYear, startMonth, state } once bound
+local scenarioDates = nil -- { missions, starts, year, month, startYear, startMonth, state } once bound
 -- A win stores the months the mission took: "sub eax, [missionStart]" (the date now minus the
 -- mission's trail date), then "mov reg, [row*4 + monthsTaken]".
 local MONTHS_TAKEN_SITES = {
@@ -760,14 +764,15 @@ function patches.bindScenarioDates(trails)
   end
   local game = siteAddress(GAME_DATE_SITE, "the dates of scenario missions")
   if game == nil then return false end
-  local missions = {}
+  local missions, starts = {}, {}
   for trailName in pairs(trails) do
     local site = siteAddress(MISSION_DATE_SITES[trailName], "the dates of scenario missions")
     if site == nil then return false end
     missions[trailName] = core.readInteger(site + 3)
+    starts[trailName] = core.readInteger(site + 9)
   end
   scenarioDates = {
-    missions = missions, state = core.readInteger(sites.start + 2) - MAP_STATE.start,
+    missions = missions, starts = starts, state = core.readInteger(sites.start + 2) - MAP_STATE.start,
     year = core.readInteger(sites.year + 2), month = core.readInteger(sites.month + 2),
     startYear = core.readInteger(game + 12), startMonth = core.readInteger(game + 18),
   }
@@ -775,13 +780,15 @@ end
 
 ---Moves the game's date, the start date, the map's start date and its events by the same months,
 ---so that `trailName` mission `mission`, whose map has just loaded, starts on its trail date and its
----events keep their distance from the start. Nothing for a trail without its own start date.
+---events keep their distance from the start; a win counts its months from that date, as after the
+---trail's Start. Nothing for a trail without its own start date.
 function patches.moveScenarioDate(trailName, mission)
   local d = scenarioDates
   local dates = d and d.missions[trailName]
   if dates == nil then return end
-  local delta = core.readInteger(dates + (mission - 1) * 4)
-    - (core.readInteger(d.year) * 12 + core.readInteger(d.month))
+  local date = core.readInteger(dates + (mission - 1) * 4)
+  core.writeInteger(d.starts[trailName], date)
+  local delta = date - (core.readInteger(d.year) * 12 + core.readInteger(d.month))
   if delta == 0 then return end
   -- moves the month and year at `month`, `year`; the number of years moved
   local function move(month, year)
