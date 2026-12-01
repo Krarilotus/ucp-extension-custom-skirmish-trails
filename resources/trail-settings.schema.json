@@ -99,13 +99,6 @@
       "minimum": 0,
       "maximum": 12000
     },
-    "trail_end": {
-      "description": "The mission whose win ends the trail: its node id in trail_route, or its mission number. Winning the trail's last mission plays the game's end of the trail only when it is this mission; while the trail doesn't have it yet, that win returns to the trail screen. Omit it to end the trail with its last mission.",
-      "oneOf": [
-        { "type": "integer", "minimum": 1 },
-        { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" }
-      ]
-    },
     "trail_visuals": {
       "description": "Pictures that replace the game's own for this trail.",
       "type": "object",
@@ -279,11 +272,11 @@
             "default": "main"
           },
           "end": {
-            "description": "true for the node whose win finishes the trail; nothing may require it. Without it the end is the one main node no other node requires (a route by number: its last mission).",
+            "description": "true for a main node whose win ends the trail; several nodes can be ends, and nothing may require one. Without any true the end is the one main node no other node requires (a route by number: its last mission) that isn't false; when there is none, the trail has no end yet.",
             "type": "boolean"
           },
           "requires": {
-            "description": "Node ids that must all be passed first. A node is passed once it is won, a main node also when a chicken skipped it. In a route by number a main mission without requires and requires_any follows the main mission before it.",
+            "description": "Node ids that must all be passed first. A node is passed once it is won, a main node also when a chicken skipped it. In a route by number a main mission without requires and requires_any follows the main mission before it that isn't an end.",
             "type": "array",
             "items": { "type": "string" }
           },

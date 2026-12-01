@@ -1,7 +1,7 @@
 -- trail_route in the trail settings file: the trail's missions as nodes keyed by id, joined by
 -- requires into a graph. A node can be played once the nodes it requires are passed (won, or for a
--- main node skipped with a chicken) and its unlock is met; the trail ends when its end node, the
--- trail's last row, is won. Passed nodes are kept in a file of node ids. The game's furthest row
+-- main node skipped with a chicken) and its unlock is met; the trail ends when one of its end nodes,
+-- the trail's last rows, is won. Passed nodes are kept in a file of node ids. The game's furthest row
 -- is the first main row not passed (the frontier), so its markers, chicken count and chicken skip
 -- keep working for the nodes it can describe. Every win of a node is kept in a results file with
 -- the players whose lord, and who themselves, were alive at that win; an unlock's won conditions
@@ -282,13 +282,13 @@ local function readPosition(value, clickHalf)
 end
 
 ---The rows of a route of files: every main node as soon as what it needs is placed, then the side
----nodes the same way (by id where several can go), and the end last.
-local function placeRows(nodes, ending, count)
+---nodes the same way (by id where several can go), and the ends last, by id.
+local function placeRows(nodes, ends, count)
   local rows, placed = {}, {}
-  for row = 0, count - 2 do
+  for row = 0, count - 1 - #ends do
     local pick = nil
     for id, node in pairs(nodes) do
-      local ready = not placed[id] and node ~= ending
+      local ready = not placed[id] and not node.ending
       for _, needed in ipairs(needs(node)) do
         ready = ready and placed[needed]
       end
@@ -298,7 +298,10 @@ local function placeRows(nodes, ending, count)
     end
     pick.row, rows[row], placed[pick.id] = row, pick, true
   end
-  ending.row, rows[count - 1] = count - 1, ending
+  table.sort(ends, function(a, b) return a.id < b.id end)
+  for index, node in ipairs(ends) do
+    node.row, rows[count - #ends + index - 1] = count - #ends + index - 1, node
+  end
   return rows
 end
 
@@ -310,7 +313,7 @@ local function parse(value, count)
     return nil, "trail_route must be an object of node ids"
   end
   local files = route.hasFiles(value)
-  local nodes, rows, rewards, ending, warnings, size = {}, {}, false, nil, {}, 0
+  local nodes, rows, rewards, ends, marked, warnings, size = {}, {}, false, {}, false, {}, 0
   for id, entry in pairs(value) do
     if type(id) ~= "string" or not id:match("^[%w_%-]+$") or type(entry) ~= "table" then
       return nil, "every trail_route entry must be an object under a node id of letters, digits, _ and -"
@@ -355,11 +358,10 @@ local function parse(value, count)
     end
     local node = { id = id, row = mission and mission - 1, side = kind == "side", requires = requires,
       requiresAny = requiresAny, unlock = unlock, reward = reward, file = entry.file, position = position }
-    if entry["end"] then
-      if ending ~= nil then
-        return nil, string.format("nodes '%s' and '%s' are both the end", ending.id, id)
-      end
-      ending = node
+    node.ending, node.notEnd = entry["end"] == true, entry["end"] == false
+    marked = marked or entry["end"] ~= nil
+    if node.ending then
+      table.insert(ends, node)
     end
     nodes[id], size = node, size + 1
     if not files then
@@ -370,7 +372,7 @@ local function parse(value, count)
     count = size
   end
   -- by number, missions the route doesn't name are main missions, and a main mission without
-  -- requires follows the main mission before it
+  -- requires follows the main mission before it that isn't an end
   local previous = nil
   for row = 0, files and -1 or count - 1 do
     if rows[row] == nil then
@@ -382,7 +384,7 @@ local function parse(value, count)
       if previous ~= nil and #node.requires == 0 and #node.requiresAny == 0 then
         node.requires = { previous.id }
       end
-      previous = node
+      previous = node.ending and previous or node
     end
   end
   for id, node in pairs(nodes) do
@@ -392,31 +394,38 @@ local function parse(value, count)
       end
     end
   end
-  -- by file, without "end" the end is the one main node no other node needs
-  if files and ending == nil then
+  -- without "end": true the end is the one main node no other node needs (by number: the last
+  -- mission) unless it is "end": false; a trail with an "end": false may have no end yet
+  if #ends == 0 then
     local needed = {}
     for _, node in pairs(nodes) do
       for _, id in ipairs(needs(node)) do
         needed[id] = true
       end
     end
+    local ending = nil
     for id, node in pairs(nodes) do
-      if not node.side and not needed[id] then
+      if not node.side and not node.notEnd and (files and not needed[id] or not files and node.row == count - 1) then
         if ending ~= nil then
           return nil, string.format("'%s' and '%s' could both be the end; mark the end with \"end\": true", ending.id, id)
         end
         ending = node
       end
     end
-  end
-  local last = files and ending or rows[count - 1]
-  if last == nil or last.side or (ending ~= nil and ending ~= last) then
-    return nil, string.format("the trail's end must be a main mission and its last mission (%d)", count)
+    if ending == nil and not marked then
+      return nil, string.format("the trail's end must be a main mission and its last mission (%d)", count)
+    end
+    if ending ~= nil then
+      ending.ending, ends[1] = true, ending
+    end
   end
   for id, node in pairs(nodes) do
+    if not files and node.ending and node.row < count - #ends then
+      return nil, string.format("the trail's ends must be its last missions (%d to %d)", count - #ends + 1, count)
+    end
     for _, needed in ipairs(needs(node)) do
-      if needed == last.id then
-        return nil, string.format("node '%s' requires the end '%s'; winning the end ends the trail", id, needed)
+      if nodes[needed].ending then
+        return nil, string.format("node '%s' requires the end '%s'; winning an end ends the trail", id, needed)
       end
     end
   end
@@ -424,9 +433,9 @@ local function parse(value, count)
   if circled ~= nil then
     return nil, "these nodes wait on a circle of requires and can never be played: " .. table.concat(circled, ", ")
   end
-  local parsed = { nodes = nodes, rows = rows, count = count, rewards = rewards, warnings = warnings }
+  local parsed = { nodes = nodes, rows = rows, count = count, rewards = rewards, warnings = warnings, ends = ends }
   if files then
-    parsed.rows = placeRows(nodes, last, count)
+    parsed.rows = placeRows(nodes, ends, count)
     parsed.files, parsed.positions, parsed.keys = {}, {}, {}
     for row = 0, count - 1 do
       local node = parsed.rows[row]
@@ -568,9 +577,19 @@ function Route:isPassed(row)
   return self.passed[self.rows[row].id] == true
 end
 
----The first main row not passed yet (count when every main node is passed): the game's furthest
----row. Every row before it is passed or a side mission's.
+---True when the node at `row` is an end: its win ends the trail.
+function Route:isEnd(row)
+  return self.rows[row].ending
+end
+
+---The first main row not passed yet (count when every main node is passed or an end is won): the
+---game's furthest row. Every row before it is passed or a side mission's.
 function Route:frontier()
+  for _, node in ipairs(self.ends) do
+    if self.results[node.id] ~= nil then
+      return self.count
+    end
+  end
   for row = 0, self.count - 1 do
     local node = self.rows[row]
     if not node.side and not self.passed[node.id] then

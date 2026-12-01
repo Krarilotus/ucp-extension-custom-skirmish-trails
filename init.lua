@@ -178,20 +178,6 @@ local function installRoute(trail, settings, count)
   return r
 end
 
----True when winning the last of the trail's `count` missions ends the trail: there is no trail_end,
----or it names that mission (its number, or its node id in the route `r`).
-local function endsTrail(settings, count, r)
-  local value = settings.trailEnd
-  if value == nil or value == count then return true end
-  local last = r and r.rows[count - 1].id or settings.missionKeys and settings.missionKeys[count]
-  if value == last then return true end
-  if type(value) == "number" and value < count or r and r.nodes[value] ~= nil then
-    log(WARNING, string.format("%s: trail_end %s is not the trail's last mission; no mission ends the trail",
-      settings.path, tostring(value)))
-  end
-  return false
-end
-
 ---A route of mission files is the trail's mission data: it gives the order of the missions (the
 ---rows of the csv the game loads), their positions and their keys in language files.
 local function readRouteFiles(trail, settings)
@@ -487,8 +473,10 @@ return {
           sides = nil
         end
         routes[trail.name] = sides
-        if not endsTrail(settings, missionCounts[trail.name], sides) then
+        if sides ~= nil and #sides.ends == 0 then
           patches.apply(trail.type .. " trail end", patches.keepTrailOpen, trail.name)
+        elseif sides ~= nil and #sides.ends > 1 then
+          patches.apply(trail.type .. " trail endings", progress.installEndings, trail.name)
         end
         local pictures = false
         if settings.visuals.iconSheet ~= nil then

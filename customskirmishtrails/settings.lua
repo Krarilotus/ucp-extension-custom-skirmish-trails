@@ -375,13 +375,6 @@ function settings.load(path, trailName, jsonSource)
       result.chickenMonths = months
     end
   end
-  local trailEnd = data.trail_end
-  if type(trailEnd) == "string" and trailEnd:match("^[%w_%-]+$") or integer(trailEnd) ~= nil and trailEnd >= 1 then
-    result.trailEnd = integer(trailEnd) or trailEnd
-  elseif trailEnd ~= nil then
-    invalid(path, (type(trailEnd) == "number" or type(trailEnd) == "string") and WARNING or ERROR,
-      "trail_end must be a mission number from 1 or a node id of trail_route")
-  end
 
   local visuals = data.trail_visuals
   if visuals ~= nil and getmetatable(visuals) ~= object then

@@ -86,7 +86,6 @@ Choose a trail settings JSON as the trail source to use mission JSONs. The setti
 - `starting_year`: the year the first mission starts in.
 - `starting_month`: the month the first mission starts in, 1 (January) to 12 (December). The game keeps no day.
 - `chicken_months`: the months a chicken adds to the trail's date for each mission it skips, 0 to 12000. The game adds 1200 (100 years).
-- `trail_end`: the mission whose win ends the trail, its node id in `trail_route` or its mission number. Winning the trail's last mission plays the game's end of the trail, and the trail screen shows "trail finished", only when it is this mission. While the trail doesn't have it yet, for example a trail that gets one more mission each day, winning its last mission returns to the trail screen as other wins do; a chicken still can't skip that mission. A `trail_end` that names another mission of the trail is reported in the log, and then no mission ends the trail. Without it, the trail's last mission ends it.
 - `trail_visuals`: `trail_button_idle` and `trail_button_highlighted` (pictures, for example .png, for the trail's button in the skirmish menu), and `trail_background` (the trail screen's background: a .tgx file, or a .png/.jpg/.bmp; use the size of the game's own file). The game opens the background as a .tgx file, so the module converts it at startup and writes the result into the user data folder. Use `mission_icons` for door pictures (see below). The trail screen's buttons take pictures in pairs, `_idle` at rest and `_highlighted` under the mouse: `chicken_` (skips a mission, 185 x 185), `skirmish_masters_` (96 x 88), `back_` (back to the trail menu) and `next_` (the selected mission's briefing), the two hands at 180 x 180. They show only on this trail's screen; a button without a picture keeps the game's. `chicken_idle` and `chicken_highlighted` also take a list of pictures, played in a loop for `chicken_frame_time` milliseconds each (100 when omitted). Where the screen's texts and buttons are, and the trail's pictures for small screens: see Trail screen layout.
 - `trail_mission_positions`: a list of `{ "x": .., "y": .. }` points on the trail screen (see Trail screen layout), one per mission, each with an optional `click_half` (see Door pictures). Their number is the trail's number of missions (at most 50 for the first trail, 30 for the Warchest and the Extreme trail). A route of mission files (see Trail route) gives the positions and the number of missions instead.
 - `trail_route`: the trail's missions as a graph of nodes, see Trail route.
@@ -273,26 +272,32 @@ A node has:
   be passed. A node is passed once it is won; a main node also when a chicken skipped it.
 - `unlock`: a condition on the results of wins, see below.
 - `reward`: `{ "chickens": n }`, see below.
-- `end`: `true` for the node whose win finishes the trail. Without it, the end is the one main node
-  that no other node requires (a route by number: its last mission). Nothing can require the end.
-  For a trail that doesn't have its end yet, see `trail_end`.
+- `end`: `true` for a main node whose win ends the trail: the game plays its end of the trail, and
+  the trail screen shows "trail finished". Several nodes can be ends, one per ending (parallel
+  paths, see Door pictures); winning any of them finishes the trail. Nothing can require an end.
+  Without `"end": true`, the end is the one main node that no other node requires (a route by
+  number: its last mission). `"end": false` keeps a node from being that end. When no node is left,
+  the trail has no end yet, for example a trail that gets one more mission each day: winning its
+  last mission returns to the trail screen as other wins do, and a chicken still can't skip it.
 - Other fields of a node are not used.
 
 A node can be played once its `requires` and `requires_any` are passed, its `unlock` holds and its
 door is open (date and map), and played again after that. After a win or a chicken, the trail map
 selects the first main mission in the trail's order that can be played.
 
-**The order.** The game keeps a trail as rows in order and ends it when its last row is won. With
-files, Trails gives every node its row: the main nodes in the order their `requires` allow (by id
-where several could go), then the side nodes, and the end last. The game loads the node files in
-that order. The route gives the positions;
+**The order.** The game keeps a trail as rows in order and ends it when its last row is won; the
+ends are the last rows. With files, Trails gives every node its row: the main nodes in the order
+their `requires` allow (by id where several could go), then the side nodes, and the ends last (by
+id). The game loads the node files in that order. The route gives the positions;
 `trail_mission_positions` is not used. A mission file holds the mission as in a numbered folder,
 `icon` included.
 
-**The game's furthest mission** is the first main mission in that order that isn't passed. Every
+**The game's furthest mission** is the first main mission in that order that isn't passed, and
+past the last mission once an end is won. Every
 mission before it is passed or a side mission, so the game's own displays, the chicken count and
 the progress file of `trail_id` keep working. A chicken skips that mission (also when its `requires` or
-`unlock` don't hold yet); it can't skip the end.
+`unlock` don't hold yet); it can't skip the last mission, and skipping another end doesn't end the
+trail.
 
 **Door pictures** (`mission_icons`, see above) are needed for a route with side missions or
 parallel paths, and every mission that isn't a chain mission needs its `available` picture. Without
@@ -304,8 +309,9 @@ chain missions and rewards needs no pictures.
 **A route by number.** A node can name its mission by its number in the mission data (`"mission": 5`,
 its csv line or numbered mission file) instead of a file; such a route keeps the trail's mission data,
 positions and language keys. Missions it doesn't name are main missions. A main mission without
-`requires` and `requires_any` follows the main mission before it, so a route that only adds side
-missions reads as before. The end is the trail's last mission, which must be a main mission.
+`requires` and `requires_any` follows the main mission before it that isn't an end, so a route that
+only adds side missions reads as before. The ends are main missions and the trail's last missions:
+its last mission, or the missions marked `"end": true`.
 
 ```json
 "trail_route": {

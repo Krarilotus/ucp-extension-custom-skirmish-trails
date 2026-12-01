@@ -43,9 +43,10 @@ local FUNCTION_AOBS = {
 }
 
 -- Every hardcoded mission count in the trail screens. "N-1" sites hold the last mission's
--- index, "N" sites the mission count. The `finished` sites end the trail: after a win, "cmp row,
--- N-1 / jne / cmp ebx, row / je" opens the game's end of the trail (menu 0x3E); the trail screen
--- draws "trail finished" while "cmp [furthest], N" holds.
+-- index, "N" sites the mission count. After a win the "win" sites "cmp row, N-1 / jge" keep the
+-- won row as the selected one, and the `finished` one, "cmp row, N-1 / jne / cmp ebx, row / je",
+-- then opens the game's end of the trail (menu 0x3E). The trail screen draws "trail finished"
+-- while the `finished` "cmp [furthest], N" holds.
 local COUNT_SITES = {
   { fn = "open", offset = 0x41, trail = "firstEditionTrail", value = "N-1", bytes = "B8 31 00 00 00", immOffset = 1, immSize = 4, old = 0x31 },
   { fn = "open", offset = 0x53, trail = "warchestTrail", value = "N-1", bytes = "B8 1D 00 00 00", immOffset = 1, immSize = 4, old = 0x1D },
@@ -704,24 +705,48 @@ function patches.setMissionLayout(trailName, positions, missionTable)
   return missionTable or true
 end
 
----Keeps `trailName` open after its last mission is won: the win returns to the trail screen as
----other wins do, without the game's end of the trail, and the screen shows no "trail finished".
-function patches.keepTrailOpen(trailName)
+---The immediates of the count sites of `trailName` that `pick` selects, as edits to `value`; nil
+---when one is not found.
+local function countEdits(trailName, pick, value)
   local edits = {}
   for _, site in ipairs(COUNT_SITES) do
-    if site.trail == trailName and site.finished then
+    if site.trail == trailName and pick(site) then
       -- the immediate, the site's last byte, may hold the trail's mission count already
       local address = siteAddress({ fn = site.fn, offset = site.offset, bytes = (site.bytes:gsub("%x%x$", "?")) },
         trailName .. " end")
-      if address == nil then return false end
-      table.insert(edits, { address = address + site.immOffset, size = site.immSize, value = NO_ROW })
+      if address == nil then return nil end
+      table.insert(edits, { address = address + site.immOffset, size = site.immSize, value = value })
     end
   end
+  return edits
+end
+
+---Keeps `trailName` open after its last mission is won: the win returns to the trail screen as
+---other wins do, without the game's end of the trail, and the screen shows no "trail finished".
+function patches.keepTrailOpen(trailName)
+  local edits = countEdits(trailName, function(site) return site.finished end, NO_ROW)
+  if edits == nil then return false end
   patches.guarded(edits, function()
     for _, edit in ipairs(edits) do
       writeImmediate(edit.address, edit.size, edit.value)
     end
   end)
+end
+
+---A function that makes the next win of `trailName` end the trail when its row is `row`: it sets
+---the "win" sites to `row`, which hold the last row; nil when the game code is not found.
+function patches.bindTrailEnd(trailName)
+  local edits = countEdits(trailName, function(site) return site.fn == "win" end)
+  if edits == nil then return nil end
+  local current = nil
+  return function(row)
+    if row ~= current then
+      for _, edit in ipairs(edits) do
+        writeImmediate(edit.address, edit.size, row)
+      end
+      current = row
+    end
+  end
 end
 
 ---The address of the months-taken array of `trailName` (one 4-byte entry per mission: the months

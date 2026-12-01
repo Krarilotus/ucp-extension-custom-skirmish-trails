@@ -90,8 +90,8 @@ local function recordWin(state, row)
 end
 
 ---The win store of `trail`, detoured once: with a route the won row is passed and, for a route of
----side missions or parallel paths, the furthest row becomes its frontier; the furthest row is saved
----when a path is set.
+---side missions or parallel paths or the win of an end, the furthest row becomes its frontier; the
+---furthest row is saved when a path is set.
 local function winStore(trail, purpose)
   if stores[trail] ~= nil then
     return stores[trail]
@@ -106,10 +106,7 @@ local function winStore(trail, purpose)
     if r ~= nil then
       local row = core.readInteger(state.selected)
       r:pass(row)
-      if row == r.count - 1 then
-        -- the end: the game ends the trail without reaching the select store
-        registers.EAX = r.count
-      elseif r.graph then
+      if r.graph or r:isEnd(row) then
         registers.EAX = r:frontier()
       end
     end
@@ -228,6 +225,15 @@ local function follow(state)
   end
 end
 
+---Makes the win of each end node of the route of `trail` (installRoute) end the trail; the game
+---ends it only at the last row. False when the game code for it is not found.
+function progress.installEndings(trail)
+  local state = stores[trail]
+  local endAt = state ~= nil and patches.bindTrailEnd(trail)
+  if not endAt then return false end
+  state.endAt = endAt
+end
+
 ---Without door pictures the route `r` of `trail` (nil for none) can't show side missions and
 ---parallel paths: a route that has them plays its rows in order from now on.
 function progress.withoutPictures(trail, r)
@@ -266,6 +272,9 @@ function progress.installRoute(trail, r)
     local row = core.readInteger(state.selected)
     r:pass(row)
     recordWin(state, row)
+    if state.endAt ~= nil then
+      state.endAt(r:isEnd(row) and row or r.count - 1)
+    end
     return registers
   end)
   -- the call runs before the compare, so the branch after it reads the compare's flags
