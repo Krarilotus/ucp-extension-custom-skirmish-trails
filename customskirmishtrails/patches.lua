@@ -95,6 +95,9 @@ local COUNT_SITES = {
   { fn = "restart", offset = 0x2F3, trail = "extremeTrail", value = "N", bytes = "83 F8 14", immOffset = 2, immSize = 1, old = 0x14 },
   { fn = "restart", offset = 0x31B, trail = "warchestTrail", value = "N", bytes = "83 F8 1E", immOffset = 2, immSize = 1, old = 0x1E },
   { fn = "restart", offset = 0x33F, trail = "firstEditionTrail", value = "N", bytes = "83 F8 32", immOffset = 2, immSize = 1, old = 0x32 },
+  -- The date recompute's Extreme loop (five rows a step) and the date of the row it stops at.
+  { fn = "dates", offset = 0x47A, trail = "extremeTrail", value = "N", bytes = "83 FE 14", immOffset = 2, immSize = 1, old = 0x14 },
+  { fn = "dates", offset = 0x497, trail = "extremeTrail", value = "N", bytes = "83 FE 14", immOffset = 2, immSize = 1, old = 0x14 },
   -- The vanilla code compares the Extreme trail's furthest mission with 30 here, a leftover
   -- that never matched with 20 missions. With a mission count of our own it gets that count.
   { fn = "render", offset = 0xF8C, trail = "extremeTrail", value = "N", bytes = "83 3D ? ? ? ? 1E", immOffset = 6, immSize = 1, old = 0x1E },
