@@ -10,7 +10,8 @@ import re
 ADVANTAGE = ("human_large", "human_small", "neutral", "ai_small", "ai_large")
 START_MODE = ("normal", "crusader", "deathmatch")
 GROUPS = {"producible": "producible_", "recruitable": "recruitable_",
-          "resources": "resource_", "tradeable": "tradeable_", "icon": "icon_"}
+          "resources": "resource_", "tradeable": "tradeable_", "buildable": "buildable_",
+          "icon": "icon_"}
 DIRECT = ("map_name", "mission_name", "mission_type", "difficulty_scaling", "scenario_briefing")
 ENUMS = {"mission_type": ("skirmish", "scenario", "skirmish_scenario"),
          "difficulty_scaling": ("vanilla", "none")}

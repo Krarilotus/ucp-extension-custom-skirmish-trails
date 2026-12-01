@@ -14,6 +14,7 @@
 --         "color": "blue" }
 --     ],
 --     "producible": { "bows": 1 }, "recruitable": { ... }, "resources": { ... }, "tradeable": { ... },
+--     "buildable": { "hunters_post": 1 },
 --     "unit_limit": { "formula": { "base": 2500, "offset": 40 } }
 --                or { "by_alive": [ { "lords": 1, "limit": 2000 }, { "lords": 8, "limit": 250 } ] },
 --     "extra": { "column": "value" }    anything else, so that nothing is lost
@@ -30,6 +31,7 @@ local GROUPS = {
   { prefix = "recruitable_", key = "recruitable" },
   { prefix = "resource_", key = "resources" },
   { prefix = "tradeable_", key = "tradeable" },
+  { prefix = "buildable_", key = "buildable" },
   { prefix = "icon_", key = "icon", optional = true }, -- left out when empty
 }
 local TEXT_LINES = 8

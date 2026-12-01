@@ -5,6 +5,7 @@ local description = require("customskirmishtrails.description")
 local tradeability = require("customskirmishtrails.tradeability")
 local producibility = require("customskirmishtrails.producibility")
 local recruitability = require("customskirmishtrails.recruitability")
+local buildings = require("customskirmishtrails.buildings")
 local startgold = require("customskirmishtrails.startgold")
 local start_goods = require("customskirmishtrails.start_goods")
 local patches = require("customskirmishtrails.patches")
@@ -175,6 +176,20 @@ local function installRoute(trail, settings, count)
     return nil
   end
   return r
+end
+
+---True when winning the last of the trail's `count` missions ends the trail: there is no trail_end,
+---or it names that mission (its number, or its node id in the route `r`).
+local function endsTrail(settings, count, r)
+  local value = settings.trailEnd
+  if value == nil or value == count then return true end
+  local last = r and r.rows[count - 1].id or settings.missionKeys and settings.missionKeys[count]
+  if value == last then return true end
+  if type(value) == "number" and value < count or r and r.nodes[value] ~= nil then
+    log(WARNING, string.format("%s: trail_end %s is not the trail's last mission; no mission ends the trail",
+      settings.path, tostring(value)))
+  end
+  return false
 end
 
 ---A route of mission files is the trail's mission data: it gives the order of the missions (the
@@ -350,6 +365,12 @@ local function missionOptions(trailEntries, trailSettings)
           if field:match("^producible_") then requested.production = true end
           if field:match("^recruitable_") then requested.recruitment = true end
           if field:match("^tradeable_") then requested.trade = true end
+          if field:match("^buildable_") then
+            requested.buildings = true
+            if not buildings.known(field) then
+              log(WARNING, string.format("%s is not a building this version knows; it is not used", field))
+            end
+          end
           if field:match("^resources?_") then requested.goods = true end
         end
       end
@@ -466,6 +487,9 @@ return {
           sides = nil
         end
         routes[trail.name] = sides
+        if not endsTrail(settings, missionCounts[trail.name], sides) then
+          patches.apply(trail.type .. " trail end", patches.keepTrailOpen, trail.name)
+        end
         local pictures = false
         if settings.visuals.iconSheet ~= nil then
           local selected = settings.visuals.selectedIcons
@@ -519,6 +543,7 @@ return {
       if requested.production then patches.apply("Trail weapon production", producibility.enable) end
       if requested.recruitment then patches.apply("Trail recruitment", memory.bindRecruitability) end
       local trade = requested.trade and patches.apply("Trail tradeability", tradeability.enable)
+      local buildable = requested.buildings and patches.apply("Trail building availability", buildings.enable)
       if requested.troops then
         patches.apply("Custom starting troops in trail missions", memory.bindExtra, "STARTING_TROOPS")
       end
@@ -527,7 +552,7 @@ return {
       end
       local lord = requested.lord and patches.apply("Custom player lord type in trail missions", patches.bindLord)
       if requested.names or memory.WEAPON_PRODUCIBLE or memory.EURO_RECRUITABLE
-          or trade or memory.STARTING_TROOPS or lord then
+          or trade or buildable or memory.STARTING_TROOPS or lord then
         patches.apply("Custom trail mission setup", insertPostSkirmishSetupDetour)
       end
       if memory.START_GOODS or lord then

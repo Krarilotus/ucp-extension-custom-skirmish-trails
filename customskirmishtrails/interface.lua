@@ -3,6 +3,7 @@ local common = require("customskirmishtrails.common")
 local tradeability = require("customskirmishtrails.tradeability")
 local producibility = require("customskirmishtrails.producibility")
 local recruitability = require("customskirmishtrails.recruitability")
+local buildings = require("customskirmishtrails.buildings")
 local descriptiveTexts = require("customskirmishtrails.descriptive_texts")
 local startgoods = require("customskirmishtrails.start_goods")
 local patches = require("customskirmishtrails.patches")
@@ -258,6 +259,8 @@ local function commitEntryExtra(entry)
   recruitability.setUnitsRecruitable(entry)
 
   tradeability.setTradeables(entry)
+
+  buildings.apply(entry)
 
   patches.applyPlayerNames(entry)
   patches.applyLord(entry)

@@ -28,6 +28,7 @@ local memory = require("customskirmishtrails.memory")
 local unitlimits = require("customskirmishtrails.unitlimits")
 local description = require("customskirmishtrails.description")
 local common = require("customskirmishtrails.common")
+local buildings = require("customskirmishtrails.buildings")
 
 local scenario = {}
 
@@ -796,6 +797,7 @@ local function launch(b, mission, how)
   core.writeInteger(b.difficulty, DIFFICULTY_NORMAL)
   b.launcher(how)
   patches.moveScenarioDate(mission.trailName, mission.index)
+  buildings.apply(mission.entry)
   -- scenario_briefing: the mission's own briefing text instead of the map's description
   local briefing = mission.entry.scenario_briefing
   if type(briefing) == "string" and briefing ~= "" then

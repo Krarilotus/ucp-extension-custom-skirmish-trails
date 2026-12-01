@@ -43,7 +43,9 @@ local FUNCTION_AOBS = {
 }
 
 -- Every hardcoded mission count in the trail screens. "N-1" sites hold the last mission's
--- index, "N" sites the mission count.
+-- index, "N" sites the mission count. The `finished` sites end the trail: after a win, "cmp row,
+-- N-1 / jne / cmp ebx, row / je" opens the game's end of the trail (menu 0x3E); the trail screen
+-- draws "trail finished" while "cmp [furthest], N" holds.
 local COUNT_SITES = {
   { fn = "open", offset = 0x41, trail = "firstEditionTrail", value = "N-1", bytes = "B8 31 00 00 00", immOffset = 1, immSize = 4, old = 0x31 },
   { fn = "open", offset = 0x53, trail = "warchestTrail", value = "N-1", bytes = "B8 1D 00 00 00", immOffset = 1, immSize = 4, old = 0x1D },
@@ -59,13 +61,13 @@ local COUNT_SITES = {
   { fn = "click", offset = 0x2C0, trail = "extremeTrail", value = "N", bytes = "83 FA 14", immOffset = 2, immSize = 1, old = 0x14 },
   { fn = "win", offset = 0x356, trail = "firstEditionTrail", value = "N-1", bytes = "83 F9 31", immOffset = 2, immSize = 1, old = 0x31 },
   { fn = "win", offset = 0x36C, trail = "firstEditionTrail", value = "N-1", bytes = "83 F9 31", immOffset = 2, immSize = 1, old = 0x31 },
-  { fn = "win", offset = 0x37F, trail = "firstEditionTrail", value = "N-1", bytes = "83 F9 31", immOffset = 2, immSize = 1, old = 0x31 },
+  { fn = "win", offset = 0x37F, trail = "firstEditionTrail", value = "N-1", bytes = "83 F9 31", immOffset = 2, immSize = 1, old = 0x31, finished = true },
   { fn = "win", offset = 0x2F4, trail = "warchestTrail", value = "N-1", bytes = "83 FF 1D", immOffset = 2, immSize = 1, old = 0x1D },
   { fn = "win", offset = 0x30A, trail = "warchestTrail", value = "N-1", bytes = "83 FF 1D", immOffset = 2, immSize = 1, old = 0x1D },
-  { fn = "win", offset = 0x31D, trail = "warchestTrail", value = "N-1", bytes = "83 FF 1D", immOffset = 2, immSize = 1, old = 0x1D },
+  { fn = "win", offset = 0x31D, trail = "warchestTrail", value = "N-1", bytes = "83 FF 1D", immOffset = 2, immSize = 1, old = 0x1D, finished = true },
   { fn = "win", offset = 0x283, trail = "extremeTrail", value = "N-1", bytes = "83 FA 13", immOffset = 2, immSize = 1, old = 0x13 },
   { fn = "win", offset = 0x299, trail = "extremeTrail", value = "N-1", bytes = "83 FA 13", immOffset = 2, immSize = 1, old = 0x13 },
-  { fn = "win", offset = 0x2AC, trail = "extremeTrail", value = "N-1", bytes = "83 FA 13", immOffset = 2, immSize = 1, old = 0x13 },
+  { fn = "win", offset = 0x2AC, trail = "extremeTrail", value = "N-1", bytes = "83 FA 13", immOffset = 2, immSize = 1, old = 0x13, finished = true },
   { fn = "brief", offset = 0xE7, trail = "firstEditionTrail", value = "N", bytes = "83 FF 32", immOffset = 2, immSize = 1, old = 0x32 },
   { fn = "brief", offset = 0x93, trail = "warchestTrail", value = "N", bytes = "83 FE 1E", immOffset = 2, immSize = 1, old = 0x1E },
   { fn = "brief", offset = 0x3E, trail = "extremeTrail", value = "N", bytes = "83 FA 14", immOffset = 2, immSize = 1, old = 0x14 },
@@ -73,12 +75,12 @@ local COUNT_SITES = {
   { fn = "render", offset = 0x306, trail = "firstEditionTrail", value = "N-1", bytes = "83 FA 31", immOffset = 2, immSize = 1, old = 0x31 },
   { fn = "render", offset = 0x382, trail = "firstEditionTrail", value = "N-1", bytes = "83 FE 31", immOffset = 2, immSize = 1, old = 0x31 },
   { fn = "render", offset = 0x387, trail = "firstEditionTrail", value = "N-1", bytes = "BE 31 00 00 00", immOffset = 1, immSize = 4, old = 0x31 },
-  { fn = "render", offset = 0x63C, trail = "firstEditionTrail", value = "N", bytes = "83 3D ? ? ? ? 32", immOffset = 6, immSize = 1, old = 0x32 },
+  { fn = "render", offset = 0x63C, trail = "firstEditionTrail", value = "N", bytes = "83 3D ? ? ? ? 32", immOffset = 6, immSize = 1, old = 0x32, finished = true },
   { fn = "render", offset = 0x667, trail = "warchestTrail", value = "N-1", bytes = "83 FD 1D", immOffset = 2, immSize = 1, old = 0x1D },
   { fn = "render", offset = 0x7AC, trail = "warchestTrail", value = "N-1", bytes = "83 FA 1D", immOffset = 2, immSize = 1, old = 0x1D },
   { fn = "render", offset = 0x828, trail = "warchestTrail", value = "N-1", bytes = "83 FE 1D", immOffset = 2, immSize = 1, old = 0x1D },
   { fn = "render", offset = 0x82D, trail = "warchestTrail", value = "N-1", bytes = "BE 1D 00 00 00", immOffset = 1, immSize = 4, old = 0x1D },
-  { fn = "render", offset = 0xAE3, trail = "warchestTrail", value = "N", bytes = "83 3D ? ? ? ? 1E", immOffset = 6, immSize = 1, old = 0x1E },
+  { fn = "render", offset = 0xAE3, trail = "warchestTrail", value = "N", bytes = "83 3D ? ? ? ? 1E", immOffset = 6, immSize = 1, old = 0x1E, finished = true },
   { fn = "render", offset = 0xB10, trail = "extremeTrail", value = "N-1", bytes = "83 FD 13", immOffset = 2, immSize = 1, old = 0x13 },
   { fn = "render", offset = 0xC55, trail = "extremeTrail", value = "N-1", bytes = "83 FA 13", immOffset = 2, immSize = 1, old = 0x13 },
   { fn = "render", offset = 0xCD1, trail = "extremeTrail", value = "N-1", bytes = "83 FE 13", immOffset = 2, immSize = 1, old = 0x13 },
@@ -100,7 +102,7 @@ local COUNT_SITES = {
   { fn = "dates", offset = 0x497, trail = "extremeTrail", value = "N", bytes = "83 FE 14", immOffset = 2, immSize = 1, old = 0x14 },
   -- The vanilla code compares the Extreme trail's furthest mission with 30 here, a leftover
   -- that never matched with 20 missions. With a mission count of our own it gets that count.
-  { fn = "render", offset = 0xF8C, trail = "extremeTrail", value = "N", bytes = "83 3D ? ? ? ? 1E", immOffset = 6, immSize = 1, old = 0x1E },
+  { fn = "render", offset = 0xF8C, trail = "extremeTrail", value = "N", bytes = "83 3D ? ? ? ? 1E", immOffset = 6, immSize = 1, old = 0x1E, finished = true },
 }
 
 -- Where the trail screen reads each trail's button positions (x at +0, y at +4, 8 bytes each):
@@ -229,7 +231,12 @@ local MAP_DATE_SITES = {
   month = { fn = "eventyears", offset = 0x9E, bytes = "8B 0D ? ? ? ? 3B 48 FC" },
   stride = { fn = "eventyears", offset = 0xC6, bytes = "05 E4 00 00 00" },
 }
-local MAP_STATE = { start = 0x80, count = 0x5AC, copy = 0x14540, events = 0x5B0, stride = 0xE4, invasionYear = 0x7C }
+local MAP_STATE = { start = 0x80, count = 0x5AC, copy = 0x14540, events = 0x5B0, stride = 0xE4, invasionYear = 0x7C,
+  buildings = 0x15C }
+-- eventyears ends with "mov ecx, esi / call commitBuildingAvailability" (thiscall on the map's
+-- state), which turns the map's building availability (map section 1073 at `buildings`: a short per
+-- building, nonzero when it can be built) into the build menu's flags.
+local COMMIT_BUILDINGS_SITE = { fn = "eventyears", offset = 0xD3, bytes = "8B CE E8 ? ? ? ?" }
 local INVASION = 1
 -- The trail's Start: "mov ecx, [selected*4 + missionDates] / mov [missionStart], ecx" for each trail
 -- (a win counts the mission's months from missionStart), and the game's date and
@@ -273,6 +280,9 @@ local START_MODE_FRAMES = { 685, 688, 691 }
 local BRIEFING_MODE_SITE = { fn = "brief", offset = 0x839, bytes = "A1 ? ? ? ?" }
 local BRIEFING_TEAMS_SITE = { fn = "brief", offset = 0x905, bytes = "8B 0C B5 ? ? ? ? 89 4C BC 2C" }
 local BRIEFING_SEPARATOR_SITE = { fn = "brief", offset = 0x9EC, bytes = "8B 44 B4 28 3B 44 24 28" }
+
+-- A mission index no trail has.
+local NO_ROW = 0x7F
 
 local NAME_STRIDE = 0xFA
 local SHORT_NAME_STRIDE = 0x5A
@@ -641,7 +651,7 @@ function patches.setMissionLayout(trailName, positions, missionTable)
     for _, site in ipairs(FIRST_TRAIL_FLAG_SHIFT_SITES) do
       local address = siteAddress(site, "the first trail's flag shift")
       if address == nil then return false end
-      table.insert(edits, { address = address + 2, size = 1, value = 0x7F }) -- mission index 127 never exists
+      table.insert(edits, { address = address + 2, size = 1, value = NO_ROW })
     end
   end
   if changedCount then
@@ -692,6 +702,26 @@ function patches.setMissionLayout(trailName, positions, missionTable)
   end)
   if changedCount then log(INFO, string.format("%s has %d missions", trailName, count)) end
   return missionTable or true
+end
+
+---Keeps `trailName` open after its last mission is won: the win returns to the trail screen as
+---other wins do, without the game's end of the trail, and the screen shows no "trail finished".
+function patches.keepTrailOpen(trailName)
+  local edits = {}
+  for _, site in ipairs(COUNT_SITES) do
+    if site.trail == trailName and site.finished then
+      -- the immediate, the site's last byte, may hold the trail's mission count already
+      local address = siteAddress({ fn = site.fn, offset = site.offset, bytes = (site.bytes:gsub("%x%x$", "?")) },
+        trailName .. " end")
+      if address == nil then return false end
+      table.insert(edits, { address = address + site.immOffset, size = site.immSize, value = NO_ROW })
+    end
+  end
+  patches.guarded(edits, function()
+    for _, edit in ipairs(edits) do
+      writeImmediate(edit.address, edit.size, edit.value)
+    end
+  end)
 end
 
 ---The address of the months-taken array of `trailName` (one 4-byte entry per mission: the months
@@ -810,6 +840,17 @@ function patches.moveScenarioDate(trailName, mission)
       core.writeInteger(copy, core.readInteger(copy) + years)
     end
   end
+end
+
+---The map's building availability (a short per building, map section 1073) and a function that
+---applies it to the build menu as the game does when a map loads; nil when its code is not found.
+function patches.bindBuildingAvailability()
+  local call = siteAddress(COMMIT_BUILDINGS_SITE, "building availability")
+  local start = siteAddress(MAP_DATE_SITES.start, "building availability")
+  if call == nil or start == nil then return nil end
+  local state = core.readInteger(start + 2) - MAP_STATE.start
+  local commit = core.exposeCode((call + 7 + core.readInteger(call + 3)) & 0xFFFFFFFF, 1, 1)
+  return state + MAP_STATE.buildings, function() commit(state) end
 end
 
 ---Sets the months a chicken adds to the date of each trail in `months` (trailName -> months).
