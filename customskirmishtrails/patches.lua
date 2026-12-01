@@ -738,13 +738,9 @@ end
 function patches.bindTrailEnd(trailName)
   local edits = countEdits(trailName, function(site) return site.fn == "win" end)
   if edits == nil then return nil end
-  local current = nil
   return function(row)
-    if row ~= current then
-      for _, edit in ipairs(edits) do
-        writeImmediate(edit.address, edit.size, row)
-      end
-      current = row
+    for _, edit in ipairs(edits) do
+      writeImmediate(edit.address, edit.size, row)
     end
   end
 end

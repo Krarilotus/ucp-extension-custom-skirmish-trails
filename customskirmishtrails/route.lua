@@ -421,6 +421,9 @@ local function parse(value, count)
   end
   for id, node in pairs(nodes) do
     if not files and node.ending and node.row < count - #ends then
+      if #ends == 1 then
+        return nil, string.format("the trail's end must be a main mission and its last mission (%d)", count)
+      end
       return nil, string.format("the trail's ends must be its last missions (%d to %d)", count - #ends + 1, count)
     end
     for _, needed in ipairs(needs(node)) do
