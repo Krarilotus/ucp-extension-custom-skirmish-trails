@@ -19,7 +19,9 @@ local SELECT_STORES = {
   extremeTrail = { fn = "win", offset = 0x2A1, bytes = "89 15 ? ? ? ? 66 85 C9", register = "EDX" },
 }
 -- Every win of a trail mission, a replay and the end included, reaches "cmp row, [furthest]" before
--- the game branches on them.
+-- the game branches on them, after it stored the months the mission took when they are fewer than
+-- its months taken or these are negative (-1 before it is played, -1200 when a chicken skipped it).
+-- The trail screen spends a chicken for each -1200, so a skipped mission's win gives it back.
 local WIN_COMPARES = {
   firstEditionTrail = { fn = "win", offset = 0x34E, bytes = "3B 0D ? ? ? ? 7C 11" },
   warchestTrail = { fn = "win", offset = 0x2EC, bytes = "3B 3D ? ? ? ? 7C 11" },
@@ -29,11 +31,6 @@ local WIN_COMPARES = {
 -- row in the months taken when the click handler reaches "mov ecx, trails / call dates" (the
 -- trail's number is pushed), the call that recomputes the trails' dates from the months taken.
 local CHICKEN_SITE = { fn = "click", offset = 0x71, bytes = "B9 ? ? ? ? E8 ? ? ? ? 29 2D" }
--- A win stores the months the mission took when they are fewer than its months taken or these are
--- negative (-1 before it is played, -1200 when a chicken skipped it), then reaches "mov ecx, trails
--- / call dates", before the furthest row's compare. The trail screen spends a chicken for each
--- -1200, so a skipped mission's win gives its chicken back.
-local WIN_DATES_SITE = { fn = "win", offset = 0x241, bytes = "B9 ? ? ? ? E8 ? ? ? ? 8B 15" }
 -- Where the user config writer saves each trail's furthest row, selected row and months taken:
 -- "push esi / push count / push 4 / push address / call fwrite".
 local CONFIG_ROWS = {
@@ -44,7 +41,6 @@ local CONFIG_ROWS = {
 
 local stores = {} -- trailName -> { trail, furthest, selected, path, count, route, months } once the win store is detoured
 local chickenHooked = false
-local winDatesHooked = false
 local chickenSite = nil
 local recomputeDates = nil -- thiscall (trails, trail number), once found
 
@@ -129,21 +125,38 @@ local function winStore(trail, purpose)
   return state
 end
 
----The state of the trail shown, or nil.
-local function shownState()
-  local trail = memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)]
-  return trail and stores[trail]
-end
-
----Saves the furthest row and the months taken of `state`'s trail when it has a progress file.
-local function saveShown(state)
-  if state ~= nil and state.path ~= nil then
-    saveProgress(state, math.min(core.readInteger(state.furthest), state.count))
-  end
+---Calls after the compare of the won row of `state`'s trail with its furthest row, once: with a
+---route the row is passed, its win kept and an end ends the trail; a win before the furthest row,
+---which doesn't reach the win store, saves the progress file. False when the site is not found.
+local function hookWins(state, purpose)
+  if state.winsHooked then return true end
+  local compare = patches.siteAddress(WIN_COMPARES[state.trail], purpose)
+  if compare == nil then return false end
+  local won = patches.luaStub(function(registers)
+    local row = core.readInteger(state.selected)
+    local r = state.route
+    if r ~= nil then
+      r:pass(row)
+      recordWin(state, row)
+      if state.endAt ~= nil then
+        state.endAt(r:isEnd(row) and row or r.count - 1)
+      end
+    end
+    local furthest = core.readInteger(state.furthest)
+    if state.path ~= nil and row < furthest then
+      saveProgress(state, math.min(furthest, state.count))
+    end
+    return registers
+  end)
+  -- the call runs before the compare, so the branch after it reads the compare's flags
+  core.insertCode(compare, 6, { core.callTo(won) }, nil, "after")
+  state.winsHooked = true
+  return true
 end
 
 local function onChicken()
-  local state = shownState()
+  local trail = memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)]
+  local state = trail and stores[trail]
   local r = state and state.route
   if r ~= nil then
     -- the game skipped its furthest row and moved past it
@@ -153,38 +166,22 @@ local function onChicken()
       core.writeInteger(state.selected, r:suggest())
     end
   end
-  saveShown(state)
-end
-
----True when the game code at `site` is "mov ecx, trails / call dates".
-local function callsDates(site)
-  local dates = patches.functionAddress("dates")
-  return site ~= nil and dates ~= nil and (site + 10 + core.readInteger(site + 6)) & 0xFFFFFFFF == dates
-end
-
----Detours the win's call of the date recompute once, which saves the progress file when a win
----changed the months taken: the win of a mission before the furthest one doesn't reach the win store.
-local function hookWinDates()
-  if winDatesHooked then return true end
-  local site = patches.siteAddress(WIN_DATES_SITE, "the trail's own progress file")
-  if not callsDates(site) or not memory.bindTrailType() then return false end
-  core.detourCode(function(registers)
-    saveShown(shownState())
-    return registers
-  end, site, 5)
-  winDatesHooked = true
-  return true
+  if state ~= nil and state.path ~= nil then
+    saveProgress(state, math.min(core.readInteger(state.furthest), state.count))
+  end
 end
 
 ---Detours the chicken site once and binds the game's date recompute that it calls.
 local function hookChicken()
   if chickenHooked then return true end
   chickenSite = chickenSite or patches.siteAddress(CHICKEN_SITE, "chicken skips")
-  if not callsDates(chickenSite) or not memory.bindTrailType() then
+  local dates = patches.functionAddress("dates")
+  if chickenSite == nil or dates == nil or not memory.bindTrailType()
+      or (chickenSite + 10 + core.readInteger(chickenSite + 6)) & 0xFFFFFFFF ~= dates then
     return false
   end
   local trails = core.readInteger(chickenSite + 1)
-  local call = core.exposeCode(patches.functionAddress("dates"), 2, 1)
+  local call = core.exposeCode(dates, 2, 1)
   recomputeDates = function(trail) call(trails, patches.TRAIL_INDEX[trail] + 1) end
   core.detourCode(function(registers)
     onChicken()
@@ -214,12 +211,12 @@ end
 function progress.install(trail, path, count)
   local state = winStore(trail, "the trail's own progress file")
   local months = patches.monthsTaken(trail)
-  if state == nil or months == nil or not hookChicken() or not hookWinDates() then return false end
-  state.count = count
-  state.path = path
+  if state == nil or months == nil or not hookChicken() then return false end
   state.months = months
   local config = configRows(state)
-  if config == nil then return false end
+  if config == nil or not hookWins(state, "the trail's own progress file") then return false end
+  state.count = count
+  state.path = path
   local monthsSize = patches.CAPACITY[trail] * 4
   local own = core.allocate(8 + monthsSize, true)
 
@@ -294,25 +291,12 @@ function progress.installRoute(trail, r)
   local selectSite = SELECT_STORES[trail]
   local selected = memory.TRAIL_PROGRESS_ADDRESSES[trail]
   local select = patches.siteAddress(selectSite, "side missions")
-  local compare = patches.siteAddress(WIN_COMPARES[trail], "trail results")
-  if selected == nil or select == nil or compare == nil or not hookChicken()
-      or core.readInteger(select + 2) ~= selected then
+  if selected == nil or select == nil or not hookChicken() or core.readInteger(select + 2) ~= selected then
     return false
   end
   local state = winStore(trail, "side missions")
-  if state == nil then return false end
+  if state == nil or not hookWins(state, "trail results") then return false end
   patches.apply("Player facts for trail route results", unitlimits.bindPlayerFacts)
-  local won = patches.luaStub(function(registers)
-    local row = core.readInteger(state.selected)
-    r:pass(row)
-    recordWin(state, row)
-    if state.endAt ~= nil then
-      state.endAt(r:isEnd(row) and row or r.count - 1)
-    end
-    return registers
-  end)
-  -- the call runs before the compare, so the branch after it reads the compare's flags
-  core.insertCode(compare, 6, { core.callTo(won) }, nil, "after")
   core.detourCode(function(registers)
     if r.graph then
       registers[selectSite.register] = r:suggest()
@@ -322,6 +306,21 @@ function progress.installRoute(trail, r)
   -- the trail's wins and chickens come after afterInit, when the game has loaded its progress
   hooks.registerHookCallback("afterInit", function()
     r:readFiles()
+    if state.path ~= nil then
+      -- a won mission's chicken skip mark becomes 0 months, as for a row kept without its months
+      local repaired = false
+      for row = 0, r.count - 1 do
+        local address = state.months + row * 4
+        if r.results[r.rows[row].id] ~= nil and core.readInteger(address) == -1200 then
+          core.writeInteger(address, 0)
+          repaired = true
+        end
+      end
+      if repaired then
+        recomputeDates(trail)
+        saveProgress(state, math.min(core.readInteger(state.furthest), state.count))
+      end
+    end
     state.route = r
     r:seed(core.readInteger(state.furthest))
     state.gameRows = { furthest = core.readInteger(state.furthest), selected = core.readInteger(state.selected) }
