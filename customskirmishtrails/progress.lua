@@ -125,7 +125,7 @@ local function winStore(trail, purpose)
   return state
 end
 
----Calls after the compare of the won row of `state`'s trail with its furthest row, once: with a
+---Calls before the compare of the won row of `state`'s trail with its furthest row, once: with a
 ---route the row is passed, its win kept and an end ends the trail; a win before the furthest row,
 ---which doesn't reach the win store, saves the progress file. False when the site is not found.
 local function hookWins(state, purpose)
