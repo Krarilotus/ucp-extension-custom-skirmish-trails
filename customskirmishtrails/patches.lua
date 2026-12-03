@@ -257,6 +257,9 @@ local MONTHS_TAKEN_SITES = {
   warchestTrail = { fn = "win", offset = 0x1FF, bytes = "2B 05 ? ? ? ? 8B 0C BD ? ? ? ?" },
   extremeTrail = { fn = "win", offset = 0x1DA, bytes = "2B 05 ? ? ? ? 8B 0C 95 ? ? ? ?" },
 }
+-- eventyears sets a map's start year below 1000 to 1181, so every date played is at least 12000
+-- months: months taken of this many or more are a date counted from 0, not a mission's months.
+patches.DATE_MONTHS = 12000
 
 -- The end of the loop that gives every AI player its name ("cmp esi, end / jl loop").
 local AINAMES_EXIT_SITE = { fn = "ainames", offset = 0x30D, bytes = "81 FE ? ? ? ? 0F 8C F7 FC FF FF 5F 5E C3" }
@@ -753,8 +756,8 @@ function patches.monthsTaken(trailName)
 end
 
 ---Sets the date each trail starts in. `dates` maps trail names to a date in months (year * 12 +
----month - 1), or nil to keep the game's own date. A mission's win then counts no months below 0,
----which a scenario map dated before its mission's trail date would give.
+---month - 1), or nil to keep the game's own date. A mission's win then counts 0 months for a count
+---below 0, which a scenario map dated before its mission's trail date gives, or of DATE_MONTHS or more.
 function patches.setStartDates(dates)
   if next(dates) == nil then return end
   local months = {}
@@ -794,7 +797,8 @@ function patches.setStartDates(dates)
     for _, address in pairs(taken) do
       core.insertCode(address, 6, {
         0x2B, 0x05, core.itob(core.readInteger(address + 2)), -- sub eax, [missionStart]
-        0x7D, 0x02,                                           -- jge +2
+        0x3D, core.itob(patches.DATE_MONTHS),                 -- cmp eax, DATE_MONTHS
+        0x72, 0x02,                                           -- jb +2 (unsigned: 0 to DATE_MONTHS - 1)
         0x33, 0xC0,                                           -- xor eax, eax
       })
     end

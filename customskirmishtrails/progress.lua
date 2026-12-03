@@ -230,10 +230,19 @@ function progress.install(trail, path, count)
     local value, taken = readProgress(state.path, count)
     core.writeInteger(state.furthest, value)
     core.writeInteger(state.selected, math.min(value, count - 1))
+    -- months taken that are a date become 0 months, as for a row kept without its months
+    local repaired = false
     for row = 0, patches.CAPACITY[trail] - 1 do
-      core.writeInteger(months + row * 4, taken[row + 1] or -1)
+      local rowMonths = taken[row + 1] or -1
+      if rowMonths >= patches.DATE_MONTHS then
+        rowMonths, repaired = 0, true
+      end
+      core.writeInteger(months + row * 4, rowMonths)
     end
     recomputeDates(trail)
+    if repaired then
+      saveProgress(state, value)
+    end
   end)
 end
 
