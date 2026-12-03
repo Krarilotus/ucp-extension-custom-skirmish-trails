@@ -29,6 +29,11 @@ local WIN_COMPARES = {
 -- row in the months taken when the click handler reaches "mov ecx, trails / call dates" (the
 -- trail's number is pushed), the call that recomputes the trails' dates from the months taken.
 local CHICKEN_SITE = { fn = "click", offset = 0x71, bytes = "B9 ? ? ? ? E8 ? ? ? ? 29 2D" }
+-- A win stores the months the mission took when they are fewer than its months taken or these are
+-- negative (-1 before it is played, -1200 when a chicken skipped it), then reaches "mov ecx, trails
+-- / call dates", before the furthest row's compare. The trail screen spends a chicken for each
+-- -1200, so a skipped mission's win gives its chicken back.
+local WIN_DATES_SITE = { fn = "win", offset = 0x241, bytes = "B9 ? ? ? ? E8 ? ? ? ? 8B 15" }
 -- Where the user config writer saves each trail's furthest row, selected row and months taken:
 -- "push esi / push count / push 4 / push address / call fwrite".
 local CONFIG_ROWS = {
@@ -39,6 +44,7 @@ local CONFIG_ROWS = {
 
 local stores = {} -- trailName -> { trail, furthest, selected, path, count, route, months } once the win store is detoured
 local chickenHooked = false
+local winDatesHooked = false
 local chickenSite = nil
 local recomputeDates = nil -- thiscall (trails, trail number), once found
 
@@ -123,9 +129,21 @@ local function winStore(trail, purpose)
   return state
 end
 
-local function onChicken()
+---The state of the trail shown, or nil.
+local function shownState()
   local trail = memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)]
-  local state = trail and stores[trail]
+  return trail and stores[trail]
+end
+
+---Saves the furthest row and the months taken of `state`'s trail when it has a progress file.
+local function saveShown(state)
+  if state ~= nil and state.path ~= nil then
+    saveProgress(state, math.min(core.readInteger(state.furthest), state.count))
+  end
+end
+
+local function onChicken()
+  local state = shownState()
   local r = state and state.route
   if r ~= nil then
     -- the game skipped its furthest row and moved past it
@@ -135,22 +153,38 @@ local function onChicken()
       core.writeInteger(state.selected, r:suggest())
     end
   end
-  if state ~= nil and state.path ~= nil then
-    saveProgress(state, math.min(core.readInteger(state.furthest), state.count))
-  end
+  saveShown(state)
+end
+
+---True when the game code at `site` is "mov ecx, trails / call dates".
+local function callsDates(site)
+  local dates = patches.functionAddress("dates")
+  return site ~= nil and dates ~= nil and (site + 10 + core.readInteger(site + 6)) & 0xFFFFFFFF == dates
+end
+
+---Detours the win's call of the date recompute once, which saves the progress file when a win
+---changed the months taken: the win of a mission before the furthest one doesn't reach the win store.
+local function hookWinDates()
+  if winDatesHooked then return true end
+  local site = patches.siteAddress(WIN_DATES_SITE, "the trail's own progress file")
+  if not callsDates(site) or not memory.bindTrailType() then return false end
+  core.detourCode(function(registers)
+    saveShown(shownState())
+    return registers
+  end, site, 5)
+  winDatesHooked = true
+  return true
 end
 
 ---Detours the chicken site once and binds the game's date recompute that it calls.
 local function hookChicken()
   if chickenHooked then return true end
   chickenSite = chickenSite or patches.siteAddress(CHICKEN_SITE, "chicken skips")
-  local dates = patches.functionAddress("dates")
-  if chickenSite == nil or dates == nil or not memory.bindTrailType()
-      or (chickenSite + 10 + core.readInteger(chickenSite + 6)) & 0xFFFFFFFF ~= dates then
+  if not callsDates(chickenSite) or not memory.bindTrailType() then
     return false
   end
   local trails = core.readInteger(chickenSite + 1)
-  local call = core.exposeCode(dates, 2, 1)
+  local call = core.exposeCode(patches.functionAddress("dates"), 2, 1)
   recomputeDates = function(trail) call(trails, patches.TRAIL_INDEX[trail] + 1) end
   core.detourCode(function(registers)
     onChicken()
@@ -180,7 +214,7 @@ end
 function progress.install(trail, path, count)
   local state = winStore(trail, "the trail's own progress file")
   local months = patches.monthsTaken(trail)
-  if state == nil or months == nil or not hookChicken() then return false end
+  if state == nil or months == nil or not hookChicken() or not hookWinDates() then return false end
   state.count = count
   state.path = path
   state.months = months

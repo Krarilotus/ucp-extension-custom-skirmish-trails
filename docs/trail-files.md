@@ -133,9 +133,9 @@ Set `custom-skirmish-trails.csv.strict_format` in your profile or preset to see 
 ### Skip tokens
 
 Set `chickens` in the trail settings JSON to change its total skip budget. The
-game subtracts spent tokens when it opens the trail screen. Without it the trail
-has the game's 3. `"unlimited"` supplies enough tokens to skip every mission on
-that trail.
+game subtracts spent tokens when it opens the trail screen; winning a skipped
+mission later gives its token back. Without it the trail has the game's 3.
+`"unlimited"` supplies enough tokens to skip every mission on that trail.
 
 ```json
 "chickens": 6
