@@ -516,6 +516,7 @@ return {
       patches.apply("Trail mission names", interface.redirectMissionNames)
     end
     patches.apply("Custom trail start dates", patches.setStartDates, startDates)
+    patches.apply("Trail months taken", patches.guardMonthsTaken)
     if next(chickenMonths) ~= nil then
       patches.apply("Custom trail chicken months", patches.setChickenMonths, chickenMonths)
     end

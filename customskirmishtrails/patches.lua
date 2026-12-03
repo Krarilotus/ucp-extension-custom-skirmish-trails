@@ -755,9 +755,36 @@ function patches.monthsTaken(trailName)
   return site and core.readInteger(site + 9) or nil
 end
 
+---For a count below 0, which a scenario map dated before its mission's trail date gives, or of
+---DATE_MONTHS or more, a mission's win keeps the months its row holds, or counts 0 months when the
+---row was not played or a chicken skipped it.
+function patches.guardMonthsTaken()
+  local sites = {}
+  for trailName, site in pairs(MONTHS_TAKEN_SITES) do
+    local address = siteAddress(site, trailName .. " months taken")
+    if address == nil then return false end
+    table.insert(sites, { address = address, size = 6 })
+  end
+  patches.guarded(sites, function()
+    for _, site in ipairs(sites) do
+      local address = site.address
+      -- the SIB byte and array of the game's "mov reg, [row*4 + monthsTaken]" after the site
+      local row, taken = core.readByte(address + 8) & 0xFF, core.readInteger(address + 9)
+      core.insertCode(address, 6, {
+        0x2B, 0x05, core.itob(core.readInteger(address + 2)), -- sub eax, [missionStart]
+        0x3D, core.itob(patches.DATE_MONTHS),                 -- cmp eax, DATE_MONTHS
+        0x72, 0x0D,                                           -- jb +13 (unsigned: 0 to DATE_MONTHS - 1)
+        0x8B, 0x04, row, core.itob(taken),                    -- mov eax, [row*4 + monthsTaken]
+        0x85, 0xC0,                                           -- test eax, eax
+        0x7D, 0x02,                                           -- jge +2
+        0x33, 0xC0,                                           -- xor eax, eax
+      })
+    end
+  end)
+end
+
 ---Sets the date each trail starts in. `dates` maps trail names to a date in months (year * 12 +
----month - 1), or nil to keep the game's own date. A mission's win then counts 0 months for a count
----below 0, which a scenario map dated before its mission's trail date gives, or of DATE_MONTHS or more.
+---month - 1), or nil to keep the game's own date.
 function patches.setStartDates(dates)
   if next(dates) == nil then return end
   local months = {}
@@ -769,11 +796,6 @@ function patches.setStartDates(dates)
   local warchest = siteAddress(DATES_WARCHEST_SITE, "the Warchest trail's start date")
   local extreme = siteAddress(DATES_EXTREME_SITE, "the Extreme trail's start date")
   local defaults = locate("configdefaults")
-  local taken = {}
-  for trailName, site in pairs(MONTHS_TAKEN_SITES) do
-    taken[trailName] = siteAddress(site, trailName .. " months taken")
-    if taken[trailName] == nil then return false end
-  end
   if first == nil or warchest == nil or extreme == nil or defaults == nil then return false end
   local extremeStore = core.AssemblyLambda("mov dword [ecx + YEAR_FIELD], MONTHS", {
     YEAR_FIELD = 0x22D8, MONTHS = months.extremeTrail,
@@ -784,9 +806,6 @@ function patches.setStartDates(dates)
     { address = extreme, size = 6 },
     { address = defaults, size = 30 },
   }
-  for _, address in pairs(taken) do
-    table.insert(sites, { address = address, size = 6 })
-  end
   patches.guarded(sites, function()
     core.insertCode(extreme, 6, { extremeStore })
     core.writeCodeInteger(first + DATES_FIRST_SITE.immOffset, months.firstEditionTrail)
@@ -794,14 +813,6 @@ function patches.setStartDates(dates)
     core.writeCodeInteger(defaults + 6, months.firstEditionTrail)
     core.writeCodeInteger(defaults + 16, months.warchestTrail)
     core.writeCodeInteger(defaults + 26, months.extremeTrail)
-    for _, address in pairs(taken) do
-      core.insertCode(address, 6, {
-        0x2B, 0x05, core.itob(core.readInteger(address + 2)), -- sub eax, [missionStart]
-        0x3D, core.itob(patches.DATE_MONTHS),                 -- cmp eax, DATE_MONTHS
-        0x72, 0x02,                                           -- jb +2 (unsigned: 0 to DATE_MONTHS - 1)
-        0x33, 0xC0,                                           -- xor eax, eax
-      })
-    end
   end)
   local function date(value)
     return string.format("%d/%d", value % 12 + 1, value // 12)
