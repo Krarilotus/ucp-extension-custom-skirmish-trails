@@ -463,7 +463,8 @@ return {
         if settings.id ~= nil then
           patches.apply(trail.type .. " trail progress", function()
             if memory.bindProgress(trail.name) == nil then return false end
-            return progress.install(trail.name, stateFile("progress", settings), missionCounts[trail.name])
+            return progress.install(trail.name, stateFile("progress", settings), missionCounts[trail.name],
+              startDates[trail.name] or patches.VANILLA_START_MONTHS[trail.name], settings.chickenMonths or 1200)
           end)
         end
         local okRoute, sides = pcall(installRoute, trail, settings, missionCounts[trail.name])

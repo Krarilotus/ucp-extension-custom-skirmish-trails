@@ -207,8 +207,9 @@ end
 
 ---Keeps the furthest row and the months taken of `trail` in the user data file `path` instead of
 ---the game's own progress; the game's dates of the trail follow them. The game's config saves the
----game's own rows, as loaded at startup.
-function progress.install(trail, path, count)
+---game's own rows, as loaded at startup. `start`: the trail's start date in months; `chicken`: the
+---months a chicken skip adds.
+function progress.install(trail, path, count, start, chicken)
   local state = winStore(trail, "the trail's own progress file")
   local months = patches.monthsTaken(trail)
   if state == nil or months == nil or not hookChicken() then return false end
@@ -230,14 +231,17 @@ function progress.install(trail, path, count)
     local value, taken = readProgress(state.path, count)
     core.writeInteger(state.furthest, value)
     core.writeInteger(state.selected, math.min(value, count - 1))
-    -- months taken that are a date become 0 months, as for a row kept without its months
-    local repaired = false
+    -- months taken that are a date hold the date at the win: the months from the row's date, or 0
+    -- months when that is no count
+    local date, repaired = start, false
     for row = 0, patches.CAPACITY[trail] - 1 do
       local rowMonths = taken[row + 1] or -1
       if rowMonths >= patches.DATE_MONTHS then
-        rowMonths, repaired = 0, true
+        local played = rowMonths - date
+        rowMonths, repaired = (played >= 0 and played < patches.DATE_MONTHS) and played or 0, true
       end
       core.writeInteger(months + row * 4, rowMonths)
+      date = date + (rowMonths == -1200 and chicken or math.max(rowMonths, 0))
     end
     recomputeDates(trail)
     if repaired then
