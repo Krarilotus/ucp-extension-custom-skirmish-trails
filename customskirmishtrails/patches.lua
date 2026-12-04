@@ -917,7 +917,7 @@ local PROFILE_NAME_SITE = { fn = "setup", offset = 0x96,
 local function nameArrays()
   if state.names == nil then
     local sync = locate("syncnames")
-    if sync == nil or core.scanForAOB(FUNCTION_AOBS.syncnames, sync + 1) then return false end
+    if sync == nil then return false end
     -- syncAIPlayerNames: "mov ebx, shortNames[1]" and "mov ebp, names[1]"
     state.names = {
       short = core.readInteger(sync + 0x19) - SHORT_NAME_STRIDE,
@@ -930,8 +930,7 @@ end
 function patches.bindScenarioPlayerName()
   local site = siteAddress(PROFILE_NAME_SITE, "the player profile name")
   local arrays = nameArrays()
-  if site == nil or not arrays or core.scanForAOB(FUNCTION_AOBS.setup, site - PROFILE_NAME_SITE.offset + 1)
-      or core.readInteger(site + 13) ~= arrays.long + NAME_STRIDE then return false end
+  if site == nil or not arrays or core.readInteger(site + 13) ~= arrays.long + NAME_STRIDE then return false end
   local getter = (site + 12 + core.readInteger(site + 8)) & 0xFFFFFFFF
   -- UserTextHandler::getTextArrayPointer(0) returns the first text field of the handler.
   if not matches(getter, "8B 44 24 04 69 C0 FA 00 00 00 8D 84 08 50 01 00 00 C2 04 00") then return false end
