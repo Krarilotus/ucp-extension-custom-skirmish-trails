@@ -11,14 +11,16 @@
 --     because a signpost's tile list is its footprint;
 --   * jobs are handed out for that player without a keep, without the lord/lady/jester upkeep that
 --     removes them when there is no keep;
---   * the build menu's keep and granary check passes for that player.
--- New peasants, taxes, popularity and food stay off: they keep their keep checks. The AI's target
--- choice, approach tile and attack location read the target's campfire entry, so they aim at the
--- signpost.
+--   * the build menu's keep and granary check passes for that player;
+--   * the economy steps skip a player without a keep; they go on for that player: food types,
+--     food eaten by rations, taxes at his tax setting, the ale rate his inns pour at, the monthly
+--     popularity, and peasants arriving at the signpost or leaving by popularity.
+-- The AI's target choice, approach tile and attack location read the target's campfire entry, so
+-- they aim at the signpost.
 --
--- Every game start resets the two values the patches read (signpost building, player); a mission
--- start and a loaded save of the mission set them again. Every function is found by an AOB that
--- matches once in Stronghold Crusader.exe and Stronghold_Crusader_Extreme.exe 1.41.
+-- Every game start resets the values the patches read (signpost building, player, keep entry); a
+-- mission start and a loaded save of the mission set them again. Every function is found by an AOB
+-- that matches once in Stronghold Crusader.exe and Stronghold_Crusader_Extreme.exe 1.41.
 
 local patches = require("customskirmishtrails.patches")
 
@@ -79,6 +81,40 @@ local SITES = {
 }
 local RESET_BYTES = "56 33 F6 57 56" -- push esi / xor esi, esi / push edi / push esi
 
+-- The economy steps, each a loop over the players that skips one without a keep or campfire
+local ECONOMY_AOBS = {
+  -- updateFoodTypesInStockForAllPlayers (thiscall gameState)
+  foodTypes = "8D 81 ? ? ? ? B9 08 00 00 00 EB 03 8D 49 00 83 B8 F4 DF FF FF 00 7E ? 83 B8 34 E1 FF FF 00 7E",
+  -- processFoodConsumption (thiscall gameState): "mov ebx, 1 / lea esi, [edx + player 1 food clock]"
+  foodUse = "BB 01 00 00 00 8D B2 ? ? ? ? 39 AE E4 DF FF FF 0F 8E ? ? ? ? 39 AE 24 E1 FF FF 0F 8E",
+  -- updateTaxing (thiscall gameState)
+  taxes = "BF 01 00 00 00 8D B3 ? ? ? ? 33 ED 39 AE 0C DF FF FF 0F 8E ? ? ? ? 39 AE 4C E0 FF FF 0F 8E",
+  -- updateAleRate (thiscall gameState), unrolled for players 1..8
+  aleRate = "83 B9 ? ? ? ? 00 B8 24 00 00 00 7E 0F 83 B9 ? ? ? ? 00 7E 06 89 81",
+  -- updatePopularity (thiscall gameState): esi = player * 0x39F4, edi = gameState
+  popularity = "83 BC 3E ? ? ? ? 00 0F 8E ? ? ? ? 83 BC 3E ? ? ? ? 00 0F 8E ? ? ? ? 83 3D",
+  -- processPeasantSpawnAndDespawnCycle (thiscall gameState): esi = the player's vclock increment
+  arrivals = "39 5E 24 0F 8E ? ? ? ? 8B 86 64 01 00 00 3B C3 0F 8E",
+}
+
+-- Their keep checks, "cmp dword [keep entry], 0 / jle next player": `jump` is the jle's offset,
+-- `keep` the keep entry operand, with the displacement at `disp` for the player `player`.
+local KEEP_CHECKS = {
+  { fn = "foodTypes", offset = 0x10, bytes = "83 B8 F4 DF FF FF 00 7E", jump = 7, keep = "eax - 0x200C" },
+  { fn = "foodUse", offset = 0x0B, bytes = "39 AE E4 DF FF FF 0F 8E", jump = 6, keep = "esi - 0x201C" },
+  { fn = "taxes", offset = 0x0D, bytes = "39 AE 0C DF FF FF 0F 8E", jump = 6, keep = "esi - 0x20F4" },
+  { fn = "popularity", offset = 0, bytes = "83 BC 3E ? ? ? ? 00 0F 8E", jump = 8, keep = "esi + edi + 0x%X",
+    disp = 3, player = 0 },
+  { fn = "arrivals", offset = 0, bytes = "39 5E 24 0F 8E", jump = 3, keep = "esi + 0x24" },
+  -- player 1's compare is followed by "mov eax, aleRate"
+  { fn = "aleRate", offset = 0, bytes = "83 B9 ? ? ? ? 00 B8 ? ? ? ? 7E", jump = 12, keep = "ecx + 0x%X",
+    disp = 2, player = 1, rate = 8 },
+}
+for player = 2, MAX_PLAYERS do
+  KEEP_CHECKS[#KEEP_CHECKS + 1] = { fn = "aleRate", offset = 0x1D + 0x18 * (player - 2),
+    bytes = "83 B9 ? ? ? ? 00 7E", jump = 7, keep = "ecx + 0x%X", disp = 2, player = player }
+end
+
 local bindings = nil
 
 local function resolve(resetAddress)
@@ -116,7 +152,44 @@ local function resolve(resetAddress)
     log(WARNING, "signpost campfire: player data or buildings don't match")
     return nil
   end
+  local economy = {}
+  for name, aob in pairs(ECONOMY_AOBS) do
+    economy[name] = patches.find(aob)
+    if economy[name] == nil then
+      log(WARNING, "signpost campfire: " .. name .. " not found")
+      return nil
+    end
+  end
+  local gates = {}
+  for index, check in ipairs(KEEP_CHECKS) do
+    local address = economy[check.fn] + check.offset
+    if not patches.matches(address, check.bytes) then
+      log(WARNING, string.format("signpost campfire: unexpected game code at 0x%X", address))
+      return nil
+    end
+    local keep = check.keep
+    if check.disp ~= nil then
+      local disp = core.readInteger(address + check.disp)
+      keep = string.format(keep, disp)
+      if disp ~= campfire0 + check.player * PLAYER_SIZE + KEEP_FROM_CAMPFIRE then
+        log(WARNING, string.format("signpost campfire: no keep check at 0x%X", address))
+        return nil
+      end
+    end
+    local jump = address + check.jump
+    local size, skip
+    if core.readByte(jump) == 0x7E then
+      size = check.jump + 2
+      skip = address + size + string.unpack("b", string.char(core.readByte(jump + 1)))
+    else
+      size = check.jump + 6
+      skip = (address + size + core.readInteger(jump + 2)) & 0xFFFFFFFF
+    end
+    gates[index] = { address = address, size = size, skip = skip, keep = keep,
+      rate = check.rate and core.readInteger(address + check.rate) }
+  end
   return {
+    gates = gates,
     gameState = gameState,
     campfire0 = gameState + campfire0,
     buildings = buildingsState + BUILDINGS_OFFSET,
@@ -138,6 +211,7 @@ local function install(b)
   b.signpost = core.allocate(4, true)
   b.player = core.allocate(4, true)
   b.keep = core.allocate(1, true)
+  b.keepEntry = core.allocate(4, true)
   b.seats = core.allocate(4 * SEATS, true)
   local s = b.sites
   local base = function(name) return s[name] - SITES[name].offset end
@@ -149,6 +223,9 @@ local function install(b)
     { address = s.keepCheck, size = 6 },
     { address = b.reset, size = 5 },
   }
+  for _, gate in ipairs(b.gates) do
+    guardedSites[#guardedSites + 1] = { address = gate.address, size = gate.size }
+  end
   local jobsSkip = s.jobs + 9 + string.unpack("b", string.char(core.readByte(s.jobs + 8)))
   patches.guarded(guardedSites, function()
     -- the signpost passes the owner and campfire type checks
@@ -215,13 +292,34 @@ local function install(b)
       jne kept
       mov dword [SIGNPOST], 0
       mov dword [PLAYER], 0
+      mov dword [ENTRY], 0
     kept:
       mov byte [KEEP], 0
       push esi
       xor esi, esi
       push edi
       push esi
-    ]], { KEEP = b.keep, SIGNPOST = b.signpost, PLAYER = b.player }) })
+    ]], { KEEP = b.keep, SIGNPOST = b.signpost, PLAYER = b.player, ENTRY = b.keepEntry }) })
+    -- the economy steps go on for the player whose keep entry is ENTRY while his campfire is the
+    -- signpost
+    for _, gate in ipairs(b.gates) do
+      local rate = gate.rate and string.format("mov eax, 0x%X", gate.rate) or ""
+      core.insertCode(gate.address, gate.size, { core.AssemblyLambda(string.format([[
+      %s
+      cmp dword [%s], 0
+      jg pass
+      push eax
+      lea eax, [%s]
+      cmp eax, dword [ENTRY]
+      jne other
+      mov eax, dword [eax + 0x140]
+      cmp eax, dword [SIGNPOST]
+    other:
+      pop eax
+      jne near SKIP
+    pass:
+    ]], rate, gate.keep, gate.keep), { ENTRY = b.keepEntry, SIGNPOST = b.signpost, SKIP = gate.skip }) })
+    end
   end)
 end
 
@@ -238,6 +336,7 @@ end
 local function off()
   core.writeInteger(bindings.signpost, 0)
   core.writeInteger(bindings.player, 0)
+  core.writeInteger(bindings.keepEntry, 0)
 end
 
 ---The signpost nearest `x`, `y`, or nil.
@@ -316,6 +415,7 @@ function campfire.apply(mode, player, loaded, mission)
   writeSeats(signpost)
   core.writeInteger(b.signpost, signpost)
   core.writeInteger(b.player, player)
+  core.writeInteger(b.keepEntry, entry + KEEP_FROM_CAMPFIRE)
   core.writeByte(b.keep, loaded and 1 or 0)
   log(INFO, string.format("%s: player %d gathers at signpost %d", mission, player, signpost))
 end
