@@ -316,15 +316,15 @@ local function install(b)
       jne kept
       mov dword [SIGNPOST], 0
       mov dword [PLAYER], 0
-      mov dword [ENTRY], 0
+      mov dword [KEEP_ENTRY], 0
     kept:
       mov byte [KEEP], 0
       push esi
       xor esi, esi
       push edi
       push esi
-    ]], { KEEP = b.keep, SIGNPOST = b.signpost, PLAYER = b.player, ENTRY = b.keepEntry }) })
-    -- the economy steps go on for the player whose keep entry is ENTRY while his campfire is the
+    ]], { KEEP = b.keep, SIGNPOST = b.signpost, PLAYER = b.player, KEEP_ENTRY = b.keepEntry }) })
+    -- the economy steps go on for the player whose keep entry is KEEP_ENTRY while his campfire is the
     -- signpost
     for _, gate in ipairs(b.gates) do
       local rate = gate.rate and string.format("mov eax, 0x%X", gate.rate) or ""
@@ -334,7 +334,7 @@ local function install(b)
       jg pass
       push eax
       lea eax, [%s]
-      cmp eax, dword [ENTRY]
+      cmp eax, dword [KEEP_ENTRY]
       jne other
       mov eax, dword [eax + 0x140]
       cmp eax, dword [SIGNPOST]
@@ -342,7 +342,7 @@ local function install(b)
       pop eax
       jne near SKIP
     pass:
-    ]], rate, gate.keep, gate.keep), { ENTRY = b.keepEntry, SIGNPOST = b.signpost, SKIP = gate.skip }) })
+    ]], rate, gate.keep, gate.keep), { KEEP_ENTRY = b.keepEntry, SIGNPOST = b.signpost, SKIP = gate.skip }) })
     end
   end)
 end
