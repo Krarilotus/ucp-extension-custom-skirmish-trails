@@ -16,7 +16,10 @@
 --     food eaten by rations, taxes at his tax setting, the ale rate his inns pour at, the monthly
 --     popularity, and peasants arriving at the signpost or leaving by popularity.
 -- The AI's target choice, approach tile and attack location read the target's campfire entry, so
--- they aim at the signpost.
+-- they aim at the signpost. The attack zone the approach search needs is flooded from that entry
+-- and skipped for a target without a keep; it is flooded for that player. The keep-to-keep
+-- reachability checks count a target without a keep as open, and the attack on an open castle
+-- goes for the living lord.
 --
 -- Every game start resets the values the patches read (signpost building, player, keep entry); a
 -- mission start and a loaded save of the mission set them again. Every function is found by an AOB
@@ -50,6 +53,9 @@ local AOBS = {
   -- placeKeep, the campfire's seats: tile(y + dy[k], x + dx[k]) for k = 0..23
   campSeats = "0F BF 82 I(? ? ? ?) 03 04 CD I(? ? ? ?) 0F BF 92 ? ? ? ? 8D 04 40 8B 04 85 I(? ? ? ?) 03 C2"
     .. " 8B 54 24 ? 03 04 CD ? ? ? ? 69 D2 CB 00 00 00 03 D1 89 04 95",
+  -- computeAIZoneLayer (thiscall pathFindingState, target, ...): "cmp [target's keep entry], 0 / ...
+  -- / je return", then the flood from the target's campfire entry
+  zone = "51 8B 44 24 08 69 C0 F4 39 00 00 55 33 ED 39 A8 I(? ? ? ?) 56 8B F1 0F 84",
 }
 
 local PLAYER_SIZE = 0x39F4
@@ -78,6 +84,7 @@ local SITES = {
   jobs = { offset = 0x16, bytes = "83 BF C0 FE FF FF 00 7E ?", afterUpkeep = 0x2F },
   keepCheck = { offset = 0, bytes = "8B 15 ? ? ? ?" },
   entryFlag = { offset = 0x10, bytes = "C7 05 ? ? ? ? 01 00 00 00" },
+  zone = { offset = 0x17, bytes = "0F 84 ? ? ? ?" },
 }
 local RESET_BYTES = "56 33 F6 57 56" -- push esi / xor esi, esi / push edi / push esi
 
@@ -148,6 +155,7 @@ local function resolve(resetAddress)
   local seats = found.campSeats
   -- the bindings must describe the same player data and buildings
   if found.jobs[1] ~= campfire0 + PLAYER_SIZE
+      or found.zone[1] ~= gameState + campfire0 + KEEP_FROM_CAMPFIRE
       or seats[1] ~= buildingsState + BUILDINGS_OFFSET + BUILDING_Y then
     log(WARNING, "signpost campfire: player data or buildings don't match")
     return nil
@@ -221,12 +229,14 @@ local function install(b)
     { address = s.sitPosition, size = 7 },
     { address = s.jobs, size = 9 },
     { address = s.keepCheck, size = 6 },
+    { address = s.zone, size = 6 },
     { address = b.reset, size = 5 },
   }
   for _, gate in ipairs(b.gates) do
     guardedSites[#guardedSites + 1] = { address = gate.address, size = gate.size }
   end
   local jobsSkip = s.jobs + 9 + string.unpack("b", string.char(core.readByte(s.jobs + 8)))
+  local zoneSkip = (s.zone + 6 + core.readInteger(s.zone + 2)) & 0xFFFFFFFF
   patches.guarded(guardedSites, function()
     -- the signpost passes the owner and campfire type checks
     core.insertCode(s.moveAround, 8, { core.AssemblyLambda([[
@@ -286,6 +296,20 @@ local function install(b)
       mov edx, dword [GAME_MODE]
     ]], { PLAYER = b.player, CURRENT = b.current, CAMPFIRE0 = b.campfire0 - b.gameState,
       SIGNPOST = b.signpost, GAME_MODE = b.gameMode }) })
+    -- eax = target * player size, flags from the keep entry compare; a target without a keep gets
+    -- its zone only when it is the signpost player
+    core.insertCode(s.zone, 6, { core.AssemblyLambda([[
+      jne native
+      mov edx, dword [esp + 0x10]
+      cmp edx, dword [PLAYER]
+      jne near SKIP
+      mov edx, dword [eax + CAMPFIRE0]
+      test edx, edx
+      jle near SKIP
+      cmp edx, dword [SIGNPOST]
+      jne near SKIP
+    native:
+    ]], { PLAYER = b.player, CAMPFIRE0 = b.campfire0, SIGNPOST = b.signpost, SKIP = zoneSkip }) })
     -- every game start: off, unless a loaded save of the mission set it just before
     core.insertCode(b.reset, 5, { core.AssemblyLambda([[
       cmp byte [KEEP], 0
