@@ -167,6 +167,22 @@ local TEXT_SITES = {
   extremeTrail = { title = { 0xD47, "8B 0D ? ? ? ?" }, year = { 0xDF9, "A1 ? ? ? ?" },
     date = { 0xE98, "8B 15 ? ? ? ?" }, done = { 0xF82, "B9 ? ? ? ?" } },
 }
+-- The same copies draw the mission number, the year and the era after the year with the text
+-- writer (thiscall: number or text, x, y, align, color, font, append, 0; ret 0x20): "mov ecx,
+-- textWriter / mov [..], 1 / call drawNumber", "push x / mov ecx, textWriter / call drawNumber" and
+-- "mov ecx, textWriter / call drawString". Each site ends with its call. drawNumber writes the number
+-- as text and ends with "call drawString / pop esi / ret 0x20", passing on its other arguments.
+local TITLE_DRAW_SITES = {
+  firstEditionTrail = { number = 0x422, year = 0x4E6, era = 0x53E },
+  warchestTrail = { number = 0x8C8, year = 0x98D, era = 0x9E5 },
+  extremeTrail = { number = 0xD71, year = 0xE36, era = 0xE8E },
+}
+local TITLE_DRAW_BYTES = {
+  number = "B9 ? ? ? ? C7 05 ? ? ? ? 01 00 00 00 E8 ? ? ? ?",
+  year = "50 B9 ? ? ? ? E8 ? ? ? ?",
+  era = "B9 ? ? ? ? E8 ? ? ? ?",
+}
+local DRAW_NUMBER_PASS = { offset = 0x39, bytes = "E8 ? ? ? ? 5E C2 20 00" }
 patches.TITLE_ANCHOR = { x = 10, y = 16 }
 patches.YEAR_ANCHOR = { x = 16, y = 48 }
 patches.DATE_ANCHOR = { x = 690, y = 16 }
@@ -595,6 +611,99 @@ function patches.shiftTrailTexts(trailName, origin)
     end
   end)
   return shifts, sites.year ~= nil
+end
+
+local function callTarget(call)
+  return (call + 5 + core.readInteger(call + 1)) & 0xFFFFFFFF
+end
+
+---The calls in `trailName`'s render code that draw the mission number, the year and the era
+---({ number, year, era }), drawNumber and drawString; nil when the game code differs.
+local function titleDraws(trailName)
+  local calls = {}
+  for name, offset in pairs(TITLE_DRAW_SITES[trailName]) do
+    local bytes = TITLE_DRAW_BYTES[name]
+    local site = siteAddress({ fn = "render", offset = offset, bytes = bytes }, trailName .. " title")
+    if site == nil then return nil end
+    calls[name] = site + select(2, bytes:gsub("%S+", "")) - 5
+  end
+  local drawNumber, drawString = callTarget(calls.number), callTarget(calls.era)
+  local pass = drawNumber + DRAW_NUMBER_PASS.offset
+  if callTarget(calls.year) ~= drawNumber or not matches(pass, DRAW_NUMBER_PASS.bytes)
+      or callTarget(pass) ~= drawString then
+    log(WARNING, "unexpected game code for " .. trailName .. " title")
+    return nil
+  end
+  return calls, drawNumber, drawString
+end
+
+local function redirectCalls(calls, targets)
+  local sites = {}
+  for name in pairs(targets) do table.insert(sites, { address = calls[name], size = 5 }) end
+  patches.guarded(sites, function()
+    for name, target in pairs(targets) do
+      core.writeCodeInteger(calls[name] + 1, core.getRelativeAddress(calls[name], target, -5))
+    end
+  end)
+end
+
+---`trailName`'s title shows the text of `labels` (mission number -> UTF-8 text) in place of that
+---mission's number; the other missions keep their number.
+function patches.labelMissions(trailName, labels)
+  local modifier = modules.textResourceModifier
+  local calls, drawNumber, drawString = titleDraws(trailName)
+  if calls == nil or modifier.TransformText == nil then return false end
+  local capacity = patches.CAPACITY[trailName]
+  local texts = core.allocate(4 * capacity, true)
+  for mission, label in pairs(labels) do
+    local text = modifier:TransformText(label)
+    local address = core.allocate(#text + 1, true)
+    core.writeString(address, text)
+    core.writeInteger(texts + 4 * (mission - 1), address)
+  end
+  local stub = core.allocateAssembly([[
+    mov eax, dword [esp + 4]
+    dec eax
+    cmp eax, CAPACITY
+    jae game
+    mov eax, dword [eax*4 + TEXTS]
+    test eax, eax
+    jz game
+    mov dword [esp + 4], eax
+    jmp near DRAW_STRING
+  game:
+    jmp near DRAW_NUMBER
+  ]], { CAPACITY = capacity, TEXTS = texts, DRAW_STRING = drawString, DRAW_NUMBER = drawNumber })
+  redirectCalls(calls, { number = stub })
+end
+
+local yearStubs = nil -- { year, era }: the draws of the year and its era, skipped for year 0
+
+---`trailName`'s title draws no year line for a mission of year 0.
+function patches.hideYearZero(trailName)
+  local calls, drawNumber, drawString = titleDraws(trailName)
+  if calls == nil then return false end
+  if yearStubs == nil then
+    local noYear = core.allocate(4, true)
+    yearStubs = {
+      year = core.allocateAssembly([[
+        cmp dword [esp + 4], 0
+        sete byte [NO_YEAR]
+        je skip
+        jmp near DRAW_NUMBER
+      skip:
+        ret 0x20
+      ]], { NO_YEAR = noYear, DRAW_NUMBER = drawNumber }),
+      era = core.allocateAssembly([[
+        cmp byte [NO_YEAR], 0
+        jne skip
+        jmp near DRAW_STRING
+      skip:
+        ret 0x20
+      ]], { NO_YEAR = noYear, DRAW_STRING = drawString }),
+    }
+  end
+  redirectCalls(calls, yearStubs)
 end
 
 ---Lets each trail draw "trail finished" where the returned table says (4-byte x and y per trail,

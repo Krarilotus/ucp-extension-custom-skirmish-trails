@@ -206,7 +206,7 @@ for this trail; without one the game's place stays:
 | Entry | What x and y are | The game's place |
 |---|---|---|
 | `title` | where the mission number starts; its name moves with it, and the year line without `year` | (10, 16) |
-| `year` | where the mission's year starts | (16, 48), moved with `title` |
+| `year` | where the mission's year starts; a mission of year 0 has no year line | (16, 48), moved with `title` |
 | `date` | where the month ends (the year follows it), and the date's top | (690, 16) |
 | `finished` | the centre of the "trail finished" line | (220, 574) |
 | `chicken` | the chicken's top left corner (its number and hover text move with it) | (363, 425) |
@@ -270,6 +270,8 @@ A node has:
   all its nodes.
 - `kind`: `main` (also when it is not set) or `side`. Side missions are extra missions: they don't
   move the trail on, chickens don't skip them, and they can't be the end.
+- `label`: text shown in place of the mission's number in the trail screen's title, for example
+  `"label": "5b"` for `5b. <mission name>`. Without it the title shows the mission's number.
 - `requires`: the nodes that must all be passed first; `requires_any`: the nodes of which one must
   be passed. A node is passed once it is won; a main node also when a chicken skipped it.
 - `unlock`: a condition on the results of wins, see below.

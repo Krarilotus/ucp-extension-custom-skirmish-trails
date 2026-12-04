@@ -475,6 +475,14 @@ return {
           sides = nil
         end
         routes[trail.name] = sides
+        patches.apply(trail.type .. " trail year line", patches.hideYearZero, trail.name)
+        local labels = {}
+        for row = 0, sides and sides.count - 1 or -1 do
+          labels[row + 1] = sides.rows[row].label
+        end
+        if next(labels) ~= nil then
+          patches.apply(trail.type .. " trail mission labels", patches.labelMissions, trail.name, labels)
+        end
         if sides ~= nil and #sides.ends == 0 then
           patches.apply(trail.type .. " trail end", patches.keepTrailOpen, trail.name)
         elseif sides ~= nil and #sides.ends > 1 then
