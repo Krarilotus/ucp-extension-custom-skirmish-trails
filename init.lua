@@ -340,6 +340,7 @@ local function missionOptions(trailEntries, trailSettings)
     for _, entry in ipairs(entries) do
       requested.scenarios = requested.scenarios or scenario.isScenario(entry)
       requested.limits = requested.limits or (entry.unit_limit ~= nil and entry.unit_limit ~= "")
+      requested.campfires = requested.campfires or (entry.scenario_campfire ~= nil and entry.scenario_campfire ~= "")
       requested.lord = requested.lord or (entry.player1_lord ~= nil and entry.player1_lord ~= "")
       requested.troops = requested.troops or tonumber(entry.player1_skip_start_units) == 1
       requested.mode = requested.mode or entry.start_levels ~= nil
@@ -589,7 +590,7 @@ return {
         end
       end
       local _, startInstalled = scenario.enable(function(trailName) return REGISTRY[trailName] end,
-        requested.scenarios, maps, requested.limits, briefingGold)
+        requested.scenarios, maps, requested.limits, briefingGold, requested.campfires)
       if requested.scenarios and next(startDates) ~= nil then
         patches.apply("Trail dates in scenario missions", patches.bindScenarioDates, startDates)
       end

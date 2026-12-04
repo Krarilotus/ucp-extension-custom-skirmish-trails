@@ -146,6 +146,7 @@ local HEADERS_EXTRA = {
   "unit_limit",
   "scenario_briefing",
   "scenario_player_name",
+  "scenario_campfire",
 }
 
 ---@alias binary 0|1
@@ -287,6 +288,7 @@ local HEADERS_TYPES = {
   ["unit_limit"] = "string",
   ["scenario_briefing"] = "string",
   ["scenario_player_name"] = "string",
+  ["scenario_campfire"] = "string",
   ["icon_locked"] = "integer",
   ["icon_available"] = "integer",
   ["icon_won"] = "integer",

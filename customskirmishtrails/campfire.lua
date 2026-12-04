@@ -1,0 +1,323 @@
+-- scenario_campfire "signpost": in a scenario mission whose human player has no keep, his peasants
+-- gather at the signpost nearest his stockpile as they gather at a keep's campfire.
+--
+-- The game keeps a player's campfire as a building entry in his player data (id, entry x/y,
+-- tile, area). Peasants without a campfire are removed; jobs, new peasants, popularity, taxes and
+-- food need a keep and a campfire. Here the signpost becomes the player's campfire entry, written
+-- by the game's own entry routine. Then:
+--   * the campfire lookups (moveUnitAroundCampfire, playerHasACampground) accept that signpost,
+--     which is neither a campfire nor the player's building;
+--   * the seats around it come from the campfire's seat offsets (placeKeep), kept in a table here,
+--     because a signpost's tile list is its footprint;
+--   * jobs are handed out for that player without a keep, without the lord/lady/jester upkeep that
+--     removes them when there is no keep;
+--   * the build menu's keep and granary check passes for that player.
+-- New peasants, taxes, popularity and food stay off: they keep their keep checks. The AI's target
+-- choice, approach tile and attack location read the target's campfire entry, so they aim at the
+-- signpost.
+--
+-- Every game start resets the two values the patches read (signpost building, player); a mission
+-- start and a loaded save of the mission set them again. Every function is found by an AOB that
+-- matches once in Stronghold Crusader.exe and Stronghold_Crusader_Extreme.exe 1.41.
+
+local patches = require("customskirmishtrails.patches")
+
+local campfire = {}
+
+local AOBS = {
+  -- moveUnitAroundCampfire (thiscall gameState, unit, peasants)
+  moveAround = "56 8B 74 24 08 69 F6 90 04 00 00 0F BF 96 ? ? ? ? 8B C2 69 C0 F4 39 00 00 8B 84 08 I(? ? ? ?)"
+    .. " 85 C0 0F 8E ? ? ? ? 8B C8 69 C9 2C 03 00 00 57 0F BF B9 ? ? ? ? 3B FA 5F 0F 85 ? ? ? ?"
+    .. " 66 83 B9 ? ? ? ? 37 75",
+  -- playerHasACampground (thiscall gameState, player)
+  hasCampground = "8B 54 24 04 8B C2 69 C0 F4 39 00 00 8B 84 08 ? ? ? ? 85 C0 7E 23 69 C0 2C 03 00 00"
+    .. " 0F BF 88 ? ? ? ? 3B CA 75 12 66 83 B8 ? ? ? ? 37 75 08",
+  -- determinePeasantSitPosition (thiscall buildingsState, building, seat)
+  sitPosition = "53 8B 5C 24 0C 83 FB 18 56 57 8B F9 7C 05 BB 17 00 00 00 8B 44 24 10 8B C8 69 C0 CB 00 00 00"
+    .. " 69 C9 2C 03 00 00 0F BF B1 ? ? ? ? 0F BF 91 ? ? ? ? 03 C3 8B 04 85 I(? ? ? ?)",
+  -- processPeasantsForBuildings (thiscall gameState): "lea edi, [ecx + player 1 campfire]", the keep
+  -- and campfire checks, then "mov ecx, buildingsState / call updateLordLadyJesterAndGhostUnits"
+  jobs = "83 3D ? ? ? ? 06 74 7B 56 57 BE 01 00 00 00 8D B9 I(? ? ? ?) 83 BF C0 FE FF FF 00 7E 55 83 3F 00"
+    .. " 7E 50 56 B9 I(? ? ? ?) E8 ? ? ? ? 83 3D ? ? ? ? 01 74 3C",
+  -- singlePlayerHasKeepAndGranaryCheck (thiscall gameState)
+  keepCheck = "8B 15 I(? ? ? ?) 83 FA 01 A1 I(? ? ? ?) 74 51 83 FA 06 74 4C 83 FA 02 74 05 83 FA 04 75 05"
+    .. " 83 F8 02 74 3D",
+  -- placeKeep, the campfire's entry: "push 8 / ... / push player / push building / mov ecx,
+  -- gameState / call computeBuildingCategoryEntryPoint"
+  campEntry = "6A 08 89 44 24 38 89 4C 24 48 66 89 91 ? ? ? ? 55 50 B9 I(? ? ? ?) E8 I(? ? ? ?)",
+  -- placeKeep, the campfire's seats: tile(y + dy[k], x + dx[k]) for k = 0..23
+  campSeats = "0F BF 82 I(? ? ? ?) 03 04 CD I(? ? ? ?) 0F BF 92 ? ? ? ? 8D 04 40 8B 04 85 I(? ? ? ?) 03 C2"
+    .. " 8B 54 24 ? 03 04 CD ? ? ? ? 69 D2 CB 00 00 00 03 D1 89 04 95",
+}
+
+local PLAYER_SIZE = 0x39F4
+local BUILDING_SIZE = 0x32C
+local BUILDINGS_OFFSET = 0x14  -- the building array in the buildings state
+local BUILDING_COUNT = 0x08    -- the buildings state's slot count
+local BUILDING_STATE = 0xD0
+local BUILDING_TYPE = 0xD2
+local BUILDING_X = 0xEE
+local BUILDING_Y = 0xF0
+local STATE_NORMAL = 2
+local TYPE_SIGNPOST = 0x34
+local KEEP_FROM_CAMPFIRE = -0x140      -- player data: keep entry +0x94, campfire entry +0x1D4
+local STOCKPILE_FROM_CAMPFIRE = -0x118 -- stockpile entry +0xBC
+local ENTRY_X, ENTRY_Y = 4, 8
+local CAMPFIRE_CATEGORY = 8            -- the campfire's slot in the player's building entries
+local ENTRY_CALL = 0x18                -- the campEntry AOB's call
+local SEATS = 24
+local MAX_PLAYERS = 8
+
+-- offsets inside the functions found above, with the bytes expected there
+local SITES = {
+  moveAround = { offset = 0x29, bytes = "8B C8 69 C9 2C 03 00 00", pass = 0x4C },
+  hasCampground = { offset = 0x17, bytes = "69 C0 2C 03 00 00", pass = 0x32 },
+  sitPosition = { offset = 0x35, bytes = "8B 04 85 ? ? ? ?" },
+  jobs = { offset = 0x16, bytes = "83 BF C0 FE FF FF 00 7E ?", afterUpkeep = 0x2F },
+  keepCheck = { offset = 0, bytes = "8B 15 ? ? ? ?" },
+  entryFlag = { offset = 0x10, bytes = "C7 05 ? ? ? ? 01 00 00 00" },
+}
+local RESET_BYTES = "56 33 F6 57 56" -- push esi / xor esi, esi / push edi / push esi
+
+local bindings = nil
+
+local function resolve(resetAddress)
+  local found = {}
+  for name, aob in pairs(AOBS) do
+    local address, a, b, c, d = patches.extract(aob)
+    if address == nil then
+      log(WARNING, "signpost campfire: " .. name .. " not found")
+      return nil
+    end
+    found[name] = { address = address, a, b, c, d }
+  end
+  local entryCall = found.campEntry.address + ENTRY_CALL
+  local entryPoint = (entryCall + 5 + found.campEntry[2]) & 0xFFFFFFFF
+  local sites = {}
+  for name, site in pairs(SITES) do
+    local base = name == "entryFlag" and entryPoint or found[name].address
+    sites[name] = base + site.offset
+    if not patches.matches(sites[name], site.bytes) then
+      log(WARNING, string.format("signpost campfire: unexpected game code at 0x%X", sites[name]))
+      return nil
+    end
+  end
+  if not patches.matches(resetAddress, RESET_BYTES) then
+    log(WARNING, string.format("signpost campfire: unexpected game code at 0x%X", resetAddress))
+    return nil
+  end
+  local gameState = found.campEntry[1]
+  local campfire0 = found.moveAround[1]
+  local buildingsState = found.jobs[2]
+  local seats = found.campSeats
+  -- the bindings must describe the same player data and buildings
+  if found.jobs[1] ~= campfire0 + PLAYER_SIZE
+      or seats[1] ~= buildingsState + BUILDINGS_OFFSET + BUILDING_Y then
+    log(WARNING, "signpost campfire: player data or buildings don't match")
+    return nil
+  end
+  return {
+    gameState = gameState,
+    campfire0 = gameState + campfire0,
+    buildings = buildingsState + BUILDINGS_OFFSET,
+    buildingCount = buildingsState + BUILDING_COUNT,
+    entryPoint = core.exposeCode(entryPoint, 4, 1),
+    entryFlag = core.readInteger(sites.entryFlag + 2),
+    seatDy = seats[2],
+    rowStart = seats[3],
+    seatDx = seats[2] - 4,
+    tileRefs = found.sitPosition[1],
+    current = found.keepCheck[2],
+    gameMode = found.keepCheck[1],
+    sites = sites,
+    reset = resetAddress,
+  }
+end
+
+local function install(b)
+  b.signpost = core.allocate(4, true)
+  b.player = core.allocate(4, true)
+  b.keep = core.allocate(1, true)
+  b.seats = core.allocate(4 * SEATS, true)
+  local s = b.sites
+  local base = function(name) return s[name] - SITES[name].offset end
+  local guardedSites = {
+    { address = s.moveAround, size = 8 },
+    { address = s.hasCampground, size = 6 },
+    { address = s.sitPosition, size = 7 },
+    { address = s.jobs, size = 9 },
+    { address = s.keepCheck, size = 6 },
+    { address = b.reset, size = 5 },
+  }
+  local jobsSkip = s.jobs + 9 + string.unpack("b", string.char(core.readByte(s.jobs + 8)))
+  patches.guarded(guardedSites, function()
+    -- the signpost passes the owner and campfire type checks
+    core.insertCode(s.moveAround, 8, { core.AssemblyLambda([[
+      mov ecx, eax
+      imul ecx, ecx, 0x32C
+      cmp eax, dword [SIGNPOST]
+      je near PASS
+    ]], { SIGNPOST = b.signpost, PASS = base("moveAround") + SITES.moveAround.pass }) })
+    core.insertCode(s.hasCampground, 6, { core.AssemblyLambda([[
+      cmp eax, dword [SIGNPOST]
+      je near PASS
+      imul eax, eax, 0x32C
+    ]], { SIGNPOST = b.signpost, PASS = base("hasCampground") + SITES.hasCampground.pass }) })
+    -- seat `ebx` of the signpost comes from the seat table
+    core.insertCode(s.sitPosition, 7, { core.AssemblyLambda([[
+      cmp dword [SIGNPOST], 0
+      je native
+      push edx
+      mov edx, dword [SIGNPOST]
+      imul edx, edx, 0xCB
+      add edx, ebx
+      cmp eax, edx
+      pop edx
+      jne native
+      mov eax, dword [ebx*4 + SEATS]
+      jmp done
+    native:
+      mov eax, dword [eax*4 + TILE_REFS]
+    done:
+    ]], { SIGNPOST = b.signpost, SEATS = b.seats, TILE_REFS = b.tileRefs }) })
+    -- esi = player, edi = his campfire entry; without a keep only the signpost player goes on,
+    -- past the lord/lady/jester upkeep
+    core.insertCode(s.jobs, 9, { core.AssemblyLambda([[
+      cmp dword [edi - 0x140], 0
+      jg near KEEP
+      cmp esi, dword [PLAYER]
+      jne near SKIP
+      mov eax, dword [edi]
+      cmp eax, dword [SIGNPOST]
+      jne near SKIP
+      jmp near AFTER_UPKEEP
+    ]], { PLAYER = b.player, SIGNPOST = b.signpost, KEEP = s.jobs + 9, SKIP = jobsSkip,
+      AFTER_UPKEEP = base("jobs") + SITES.jobs.afterUpkeep }) })
+    core.insertCode(s.keepCheck, 6, { core.AssemblyLambda([[
+      mov eax, dword [PLAYER]
+      test eax, eax
+      je native
+      cmp eax, dword [CURRENT]
+      jne native
+      imul eax, eax, 0x39F4
+      mov eax, dword [eax + ecx + CAMPFIRE0]
+      cmp eax, dword [SIGNPOST]
+      jne native
+      mov eax, 1
+      ret
+    native:
+      mov edx, dword [GAME_MODE]
+    ]], { PLAYER = b.player, CURRENT = b.current, CAMPFIRE0 = b.campfire0 - b.gameState,
+      SIGNPOST = b.signpost, GAME_MODE = b.gameMode }) })
+    -- every game start: off, unless a loaded save of the mission set it just before
+    core.insertCode(b.reset, 5, { core.AssemblyLambda([[
+      cmp byte [KEEP], 0
+      jne kept
+      mov dword [SIGNPOST], 0
+      mov dword [PLAYER], 0
+    kept:
+      mov byte [KEEP], 0
+      push esi
+      xor esi, esi
+      push edi
+      push esi
+    ]], { KEEP = b.keep, SIGNPOST = b.signpost, PLAYER = b.player }) })
+  end)
+end
+
+---Installs the signpost campfire. `resetAddress` is the game's reset that runs at every game start.
+function campfire.enable(resetAddress)
+  return patches.apply("Signpost campfire in scenario missions", function()
+    local b = resolve(resetAddress)
+    if b == nil then return false end
+    install(b)
+    bindings = b
+  end)
+end
+
+local function off()
+  core.writeInteger(bindings.signpost, 0)
+  core.writeInteger(bindings.player, 0)
+end
+
+---The signpost nearest `x`, `y`, or nil.
+local function nearestSignpost(x, y)
+  local b = bindings
+  local best, bestDistance = nil, nil
+  for id = 1, core.readInteger(b.buildingCount) - 1 do
+    local building = b.buildings + id * BUILDING_SIZE
+    if core.readSmallInteger(building + BUILDING_TYPE) == TYPE_SIGNPOST
+        and core.readSmallInteger(building + BUILDING_STATE) == STATE_NORMAL then
+      local dx = core.readSmallInteger(building + BUILDING_X) - x
+      local dy = core.readSmallInteger(building + BUILDING_Y) - y
+      local distance = dx * dx + dy * dy
+      if bestDistance == nil or distance < bestDistance then
+        best, bestDistance = id, distance
+      end
+    end
+  end
+  return best
+end
+
+---The campfire's seat tiles around `signpost`, as placeKeep places them around a campfire.
+local function writeSeats(signpost)
+  local b = bindings
+  local building = b.buildings + signpost * BUILDING_SIZE
+  local x = core.readSmallInteger(building + BUILDING_X)
+  local y = core.readSmallInteger(building + BUILDING_Y)
+  for k = 0, SEATS - 1 do
+    local row = y + core.readInteger(b.seatDy + 8 * k)
+    local tile = core.readInteger(b.rowStart + 12 * row) + x + core.readInteger(b.seatDx + 8 * k)
+    core.writeInteger(b.seats + 4 * k, tile)
+  end
+end
+
+---Applies a mission's scenario_campfire `mode` ("signpost" or "keep") for `player` once the map or
+---a save of it has loaded (`loaded`: a save, read before the game start's reset). `mission` names
+---the mission in the log.
+function campfire.apply(mode, player, loaded, mission)
+  if bindings == nil then
+    if mode == "signpost" then
+      log(WARNING, mission .. ": scenario_campfire signpost, and the signpost campfire is switched off")
+    end
+    return
+  end
+  off()
+  if mode ~= "signpost" then return end
+  local b = bindings
+  if type(player) ~= "number" or player < 1 or player > MAX_PLAYERS then
+    log(WARNING, string.format("%s: no signpost campfire for player %s", mission, tostring(player)))
+    return
+  end
+  local entry = b.campfire0 + player * PLAYER_SIZE
+  if core.readInteger(entry + KEEP_FROM_CAMPFIRE) > 0 then
+    log(WARNING, mission .. ": the human player has a keep; his campfire stays")
+    return
+  end
+  local stockpile = entry + STOCKPILE_FROM_CAMPFIRE
+  if core.readInteger(stockpile) <= 0 then
+    log(WARNING, mission .. ": the human player has no stockpile; no signpost campfire")
+    return
+  end
+  local signpost = nearestSignpost(core.readInteger(stockpile + ENTRY_X), core.readInteger(stockpile + ENTRY_Y))
+  if signpost == nil then
+    log(WARNING, mission .. ": the map has no signpost; no signpost campfire")
+    return
+  end
+  if core.readInteger(entry) ~= signpost then
+    local flag = core.readInteger(b.entryFlag)
+    b.entryPoint(b.gameState, signpost, player, CAMPFIRE_CATEGORY)
+    core.writeInteger(b.entryFlag, flag)
+    if core.readInteger(entry) ~= signpost then
+      log(WARNING, mission .. ": the tile in front of the signpost is blocked; no signpost campfire")
+      return
+    end
+  end
+  writeSeats(signpost)
+  core.writeInteger(b.signpost, signpost)
+  core.writeInteger(b.player, player)
+  core.writeByte(b.keep, loaded and 1 or 0)
+  log(INFO, string.format("%s: player %d gathers at signpost %d", mission, player, signpost))
+end
+
+return campfire

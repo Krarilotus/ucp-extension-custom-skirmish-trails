@@ -29,6 +29,7 @@ local unitlimits = require("customskirmishtrails.unitlimits")
 local description = require("customskirmishtrails.description")
 local common = require("customskirmishtrails.common")
 local buildings = require("customskirmishtrails.buildings")
+local campfire = require("customskirmishtrails.campfire")
 
 local scenario = {}
 
@@ -254,6 +255,7 @@ end
 local MISSION_TYPES = { skirmish = true, scenario = true, skirmish_scenario = true }
 local DIFFICULTY_SCALINGS = { vanilla = true, none = true }
 local PLAYER_NAMES = { map = true, profile = true }
+local CAMPFIRES = { keep = true, signpost = true }
 -- the sync mode the map of each scenario mission_type loads with
 local TYPE_SYNC_MODE = { scenario = SYNC_MODE_SINGLE_PLAYER, skirmish_scenario = SYNC_MODE_SKIRMISH }
 
@@ -353,6 +355,7 @@ local function resolve()
     menuSwitchDelay = found.listFaded[1],
     currentView = found.restart[1],
     resetGame = core.exposeCode(found.restart.address + RESTART_CALL_END + found.restart[2], 0, 0),
+    resetAddress = found.restart.address + RESTART_CALL_END + found.restart[2],
     listReparse = found.listFaded[2],
     gameMode = gameMode,
     wonPrepare = found.wonPrepare.address,
@@ -784,6 +787,18 @@ local function setSession(trailName, index, entry, fileName)
   core.writeByte(b.cap, active and unitlimits.policy(entry) ~= nil and 1 or 0)
 end
 
+---scenario_campfire of `entry` ("keep" when empty or unknown) for `trailName` mission `index`.
+local function applyCampfire(entry, trailName, index, loaded)
+  local mission = string.format("%s mission %s", tostring(trailName), tostring(index))
+  local mode = choice(entry, "scenario_campfire", CAMPFIRES, "keep")
+  if mode == nil then
+    log(WARNING, string.format("%s: unknown scenario_campfire '%s'; keep is used", mission,
+      tostring(entry.scenario_campfire)))
+    mode = "keep"
+  end
+  campfire.apply(mode, core.readInteger(bindings.humanSlot), loaded, mission)
+end
+
 local TRAIL_INDEX = {}
 for index, name in pairs(memory.TRAIL_TYPES) do
   TRAIL_INDEX[name] = index
@@ -817,6 +832,8 @@ local function launch(b, mission, how)
   patches.applyPlayerNames(mission.entry, profileSlot)
   patches.moveScenarioDate(mission.trailName, mission.index)
   buildings.apply(mission.entry)
+  -- scenario_campfire "signpost": the human player's peasants gather at a signpost
+  applyCampfire(mission.entry, mission.trailName, mission.index, false)
   -- scenario_briefing: the mission's own briefing text instead of the map's description
   local briefing = mission.entry.scenario_briefing
   if type(briefing) == "string" and briefing ~= "" then
@@ -1045,6 +1062,13 @@ local function installSessionEnd(b)
       setSession()
     end
     recountDeer(b)
+    local current = session()
+    local trailName, index = trailStateMission()
+    if current ~= nil then
+      trailName, index = current.trailName, current.index
+    end
+    local missions = trailName ~= nil and trailOf(trailName) or nil
+    applyCampfire(missions and missions[index] or nil, trailName, index, true)
     return registers
   end, b.saveLoaded, SAVE_LOADED_SIZE)
 end
@@ -1209,9 +1233,9 @@ end
 
 ---Installs scenario missions. `missionsOf(trailName)` gives a trail's missions (1-based);
 ---`briefingGold` is true when the briefing's gold lines are installed, which a scenario
----mission's briefing gold needs. Returns true when they can be played and whether the Start
----hook was installed.
-function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
+---mission's briefing gold needs; `campfires` is true when a mission sets scenario_campfire.
+---Returns true when they can be played and whether the Start hook was installed.
+function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold, campfires)
   if not (scenarios or maps or limits) then return true, false end
   trailOf = missionsOf
   if maps or scenarios then
@@ -1261,6 +1285,7 @@ function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
   if not installed then return false, true end
   patches.apply("Door previews at a scenario mission's Start", bindListSelection, result)
   bindings = result
+  if campfires then campfire.enable(result.resetAddress) end
   return true, true
 end
 
