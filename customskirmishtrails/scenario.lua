@@ -253,6 +253,7 @@ end
 
 local MISSION_TYPES = { skirmish = true, scenario = true, skirmish_scenario = true }
 local DIFFICULTY_SCALINGS = { vanilla = true, none = true }
+local PLAYER_NAMES = { map = true, profile = true }
 -- the sync mode the map of each scenario mission_type loads with
 local TYPE_SYNC_MODE = { scenario = SYNC_MODE_SINGLE_PLAYER, skirmish_scenario = SYNC_MODE_SKIRMISH }
 
@@ -808,7 +809,12 @@ local function launch(b, mission, how)
   writeName(b.chosenMap, mission.fileName)
   core.writeInteger(b.difficulty, DIFFICULTY_NORMAL)
   b.launcher(how)
-  patches.applyPlayerNames(mission.entry, core.readInteger(b.humanSlot))
+  -- scenario_player_name "profile": the human player keeps the profile name instead of the map's
+  local profileSlot = nil
+  if choice(mission.entry, "scenario_player_name", PLAYER_NAMES, "map") == "profile" then
+    profileSlot = core.readInteger(b.humanSlot)
+  end
+  patches.applyPlayerNames(mission.entry, profileSlot)
   patches.moveScenarioDate(mission.trailName, mission.index)
   buildings.apply(mission.entry)
   -- scenario_briefing: the mission's own briefing text instead of the map's description

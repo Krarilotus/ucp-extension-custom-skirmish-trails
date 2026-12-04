@@ -145,6 +145,7 @@ local HEADERS_EXTRA = {
   "difficulty_scaling",
   "unit_limit",
   "scenario_briefing",
+  "scenario_player_name",
 }
 
 ---@alias binary 0|1
@@ -285,6 +286,7 @@ local HEADERS_TYPES = {
   ["difficulty_scaling"] = "string",
   ["unit_limit"] = "string",
   ["scenario_briefing"] = "string",
+  ["scenario_player_name"] = "string",
   ["icon_locked"] = "integer",
   ["icon_available"] = "integer",
   ["icon_won"] = "integer",

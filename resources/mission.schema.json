@@ -81,6 +81,14 @@
         }
       ]
     },
+    "scenario_player_name": {
+      "description": "Scenario and skirmish_scenario missions only. map (the default): the human player has the name the map saved. profile: the human player has the player's profile name. A player name the mission gives wins over both.",
+      "type": "string",
+      "enum": [
+        "map",
+        "profile"
+      ]
+    },
     "scenario_briefing": {
       "description": "Scenario missions only: the game's briefing text for this mission, shown instead of the map's own description, at most 999 bytes. A language file can give its own; omit to keep the map's text.",
       "type": "string"
