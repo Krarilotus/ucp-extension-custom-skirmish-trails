@@ -14,7 +14,9 @@
 --   * the build menu's keep and granary check passes for that player;
 --   * the economy steps skip a player without a keep; they go on for that player: food types,
 --     food eaten by rations, taxes at his tax setting, the ale rate his inns pour at, the monthly
---     popularity, and peasants arriving at the signpost or leaving by popularity.
+--     popularity, and peasants leaving by popularity;
+--   * no new peasants arrive for that player: his arrival takes the game's path for full housing,
+--     where the arrival clock stays at its maximum until popularity runs it down to a departure.
 -- The AI's target choice, approach tile and attack location read the target's campfire entry, so
 -- they aim at the signpost. The attack zone the approach search needs is flooded from that entry
 -- and skipped for a target without a keep; it is flooded for that player. The keep-to-keep
@@ -100,9 +102,14 @@ local ECONOMY_AOBS = {
   aleRate = "83 B9 ? ? ? ? 00 B8 24 00 00 00 7E 0F 83 B9 ? ? ? ? 00 7E 06 89 81",
   -- updatePopularity (thiscall gameState): esi = player * 0x39F4, edi = gameState
   popularity = "83 BC 3E ? ? ? ? 00 0F 8E ? ? ? ? 83 BC 3E ? ? ? ? 00 0F 8E ? ? ? ? 83 3D",
-  -- processPeasantSpawnAndDespawnCycle (thiscall gameState): esi = the player's vclock increment
-  arrivals = "39 5E 24 0F 8E ? ? ? ? 8B 86 64 01 00 00 3B C3 0F 8E",
+  -- processPeasantSpawnAndDespawnCycle (thiscall gameState): esi = the player's vclock increment,
+  -- edi = player, eax = his campfire; then the arrival's "mov ecx, [population] / cmp ecx,
+  -- [housing] / jge next player"
+  arrivals = "39 5E 24 0F 8E ? ? ? ? 8B 86 64 01 00 00 3B C3 0F 8E ? ? ? ? 8B 4E FC 81 F9 A0 0F 00 00"
+    .. " 0F 8C ? ? ? ? 8B 8E 10 21 00 00 3B 4E 04 0F 8D",
 }
+local ARRIVAL = 0x26      -- the arrival's population load in the arrivals AOB
+local ARRIVAL_JUMP = 0x2F -- its jge when housing is full
 
 -- Their keep checks, "cmp dword [keep entry], 0 / jle next player": `jump` is the jle's offset,
 -- `keep` the keep entry operand, with the displacement at `disp` for the player `player`.
@@ -196,8 +203,11 @@ local function resolve(resetAddress)
     gates[index] = { address = address, size = size, skip = skip, keep = keep,
       rate = check.rate and core.readInteger(address + check.rate) }
   end
+  local arrivalJump = economy.arrivals + ARRIVAL_JUMP
   return {
     gates = gates,
+    arrival = economy.arrivals + ARRIVAL,
+    housingFull = (arrivalJump + 6 + core.readInteger(arrivalJump + 2)) & 0xFFFFFFFF,
     gameState = gameState,
     campfire0 = gameState + campfire0,
     buildings = buildingsState + BUILDINGS_OFFSET,
@@ -231,6 +241,7 @@ local function install(b)
     { address = s.keepCheck, size = 6 },
     { address = s.zone, size = 6 },
     { address = b.reset, size = 5 },
+    { address = b.arrival, size = 6 },
   }
   for _, gate in ipairs(b.gates) do
     guardedSites[#guardedSites + 1] = { address = gate.address, size = gate.size }
@@ -344,6 +355,15 @@ local function install(b)
     pass:
     ]], rate, gate.keep, gate.keep), { KEEP_ENTRY = b.keepEntry, SIGNPOST = b.signpost, SKIP = gate.skip }) })
     end
+    -- the signpost player's arrival goes where full housing goes
+    core.insertCode(b.arrival, 6, { core.AssemblyLambda([[
+      cmp edi, dword [PLAYER]
+      jne native
+      cmp eax, dword [SIGNPOST]
+      je near HOUSING_FULL
+    native:
+      mov ecx, dword [esi + 0x2110]
+    ]], { PLAYER = b.player, SIGNPOST = b.signpost, HOUSING_FULL = b.housingFull }) })
   end)
 end
 
