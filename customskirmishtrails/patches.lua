@@ -910,10 +910,14 @@ end
 
 -- Player names ---------------------------------------------------------------------------
 
+-- The native trail setup copies the profile name into the first long name slot.
+local PROFILE_NAME_SITE = { fn = "setup", offset = 0x96,
+  bytes = "6A 00 B9 ? ? ? ? E8 ? ? ? ? BA ? ? ? ? 8A 08 88 0A 03 C7 03 D7 84 C9 75 F4" }
+
 local function nameArrays()
   if state.names == nil then
     local sync = locate("syncnames")
-    if sync == nil then return false end
+    if sync == nil or core.scanForAOB(FUNCTION_AOBS.syncnames, sync + 1) then return false end
     -- syncAIPlayerNames: "mov ebx, shortNames[1]" and "mov ebp, names[1]"
     state.names = {
       short = core.readInteger(sync + 0x19) - SHORT_NAME_STRIDE,
@@ -921,6 +925,17 @@ local function nameArrays()
     }
   end
   return state.names
+end
+
+function patches.bindScenarioPlayerName()
+  local site = siteAddress(PROFILE_NAME_SITE, "the player profile name")
+  local arrays = nameArrays()
+  if site == nil or not arrays or core.scanForAOB(FUNCTION_AOBS.setup, site - PROFILE_NAME_SITE.offset + 1)
+      or core.readInteger(site + 13) ~= arrays.long + NAME_STRIDE then return false end
+  local getter = (site + 12 + core.readInteger(site + 8)) & 0xFFFFFFFF
+  -- UserTextHandler::getTextArrayPointer(0) returns the first text field of the handler.
+  if not matches(getter, "8B 44 24 04 69 C0 FA 00 00 00 8D 84 08 50 01 00 00 C2 04 00") then return false end
+  state.profileName = core.readInteger(site + 3) + core.readInteger(getter + 13)
 end
 
 local function writeName(address, text, size)
@@ -932,16 +947,20 @@ local function writeName(address, text, size)
   core.writeByte(address + #bytes, 0)
 end
 
----Writes the names a mission entry gives its players into the game's two name tables.
-function patches.applyPlayerNames(entry)
-  if entry == nil or not state.names or modules.textResourceModifier.TransformText == nil then
-    return
-  end
+---Writes a mission's names into both name tables, using the profile for an unnamed `humanSlot`.
+function patches.applyPlayerNames(entry, humanSlot)
   local arrays = state.names
+  if entry == nil or not arrays then return end
+  local modifier = modules.textResourceModifier
   for player = 1, 8 do
     local name = entry[string.format("player%d_name", player)]
+    local text
     if type(name) == "string" and name ~= "" then
-      local text = modules.textResourceModifier:TransformText(name)
+      if modifier.TransformText ~= nil then text = modifier:TransformText(name) end
+    elseif player == humanSlot and state.profileName ~= nil then
+      text = core.readString(state.profileName)
+    end
+    if text ~= nil then
       writeName(arrays.long + player * NAME_STRIDE, text, NAME_STRIDE)
       writeName(arrays.short + player * SHORT_NAME_STRIDE, text, SHORT_NAME_STRIDE)
     end

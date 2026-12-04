@@ -808,6 +808,7 @@ local function launch(b, mission, how)
   writeName(b.chosenMap, mission.fileName)
   core.writeInteger(b.difficulty, DIFFICULTY_NORMAL)
   b.launcher(how)
+  patches.applyPlayerNames(mission.entry, core.readInteger(b.humanSlot))
   patches.moveScenarioDate(mission.trailName, mission.index)
   buildings.apply(mission.entry)
   -- scenario_briefing: the mission's own briefing text instead of the map's description
@@ -1220,6 +1221,9 @@ function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
     ready, result = patches.apply("Scenario trail missions", function()
       return resolve() or false
     end)
+  end
+  if ready then
+    patches.apply("Player profile name in trail scenarios", patches.bindScenarioPlayerName)
   end
   -- The Start hook also stops an unavailable custom mission from running as a skirmish.
   local started = patches.apply("Custom trail Start control", installStartHook)

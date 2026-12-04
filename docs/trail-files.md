@@ -5,7 +5,7 @@ JSON schemas are in `resources/`.
 
 ## Player names and the human player's lord
 Optional csv columns, best placed at the end:
-- `player1_name` to `player8_name`: the name a player has in this mission, in the briefing and in the game. Empty keeps the usual human or AI name.
+- `player1_name` to `player8_name`: the name a player has in this mission, in the briefing and in the game. Empty uses the human player's profile name or the AI's usual name.
 - `player1_lord`: `Arab` or `Europ` gives the human player the Arabian or the European lord for this mission, and the starting troops of that lord. Empty keeps the player's own choice.
 - `player1_skip_start_units`: `1` gives the human player no starting troops in this mission (the lord still comes). Empty or `0` keeps them.
 
