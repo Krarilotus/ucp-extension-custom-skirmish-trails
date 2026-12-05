@@ -133,11 +133,13 @@ for player = 2, MAX_PLAYERS do
     bytes = "83 B9 ? ? ? ? 00 7E", jump = 7, keep = "ecx + 0x%X", disp = 2, player = player }
 end
 
--- updateAIPlayerState, attack state 5: the walking and the climbing keep test (thiscall gameState,
--- AI, target) on the AI and its target; either one open sets state 6
-local KEEP_TESTS = "8B 97 ? ? ? ? 52 56 B9 I(? ? ? ?) E8 I(? ? ? ?) 85 C0 75 1A 8B 87 ? ? ? ? 50 56"
-  .. " B9 ? ? ? ? E8 I(? ? ? ?) 85 C0 0F 84"
-local KEEP_TEST_CALLS = { 0x0D, 0x23 }
+-- The AI's walking and climbing keep tests (thiscall gameState, AI, target), the same code apart
+-- from the path mode they pass (0 and 2); their no-keep check (+0x2D, 9 bytes) is a wildcard
+local KEEP_TEST = "56 8B 74 24 08 8B C6 69 C0 F4 39 00 00 03 C1 83 B8 ? ? ? ? 00 75 09 B8 01 00 00 00 5E C2 08 00"
+  .. " 8B 54 24 0C 69 D2 F4 39 00 00 03 CA ? ? ? ? ? ? ? ? ? 8B 89 ? ? ? ? 8B 90 ? ? ? ?"
+  .. " 0F B7 04 4D ? ? ? ? 66 85 C0 75 06 33 C0 5E C2 08 00 0F B7 0C 55 ? ? ? ? 66 85 C9 74 ED"
+  .. " 66 3B C8 74 B1 0F BF C9 6A %02X 51 0F BF D0 52 56 B9 ? ? ? ? E8"
+local KEEP_TEST_MODES = { walk = 0, climb = 2 }
 -- In each test, "cmp dword [target's keep entry], 0 / je open" before the areas of the two campfire
 -- entries are compared
 local KEEP_TEST_CHECK = { offset = 0x2D, bytes = "83 B9 ? ? ? ? 00 74", jump = 7, keep = "ecx + 0x%X",
@@ -248,20 +250,15 @@ end
 
 ---The gates of the AI's two keep tests, found for the player data of `b`, or nil.
 local function resolveKeepTests(b)
-  local site, gameState, walk, climb = patches.extract(KEEP_TESTS)
-  if site == nil then
-    log(WARNING, "signpost campfire: keep tests not found")
-    return nil
-  end
-  if gameState ~= b.gameState then
-    log(WARNING, "signpost campfire: the keep tests read other player data")
-    return nil
-  end
   local gates = {}
-  for index, rel in ipairs({ walk, climb }) do
-    local test = (site + KEEP_TEST_CALLS[index] + 5 + rel) & 0xFFFFFFFF
-    gates[index] = gateAt(test + KEEP_TEST_CHECK.offset, KEEP_TEST_CHECK, b.campfire0 - b.gameState)
-    if gates[index] == nil then return nil end
+  for name, mode in pairs(KEEP_TEST_MODES) do
+    local test = patches.find(string.format(KEEP_TEST, mode))
+    if test == nil then
+      log(WARNING, "signpost campfire: " .. name .. " keep test not found")
+      return nil
+    end
+    gates[#gates + 1] = gateAt(test + KEEP_TEST_CHECK.offset, KEEP_TEST_CHECK, b.campfire0 - b.gameState)
+    if gates[#gates] == nil then return nil end
   end
   return gates
 end
