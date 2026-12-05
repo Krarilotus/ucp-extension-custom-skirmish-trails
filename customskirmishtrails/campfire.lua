@@ -134,12 +134,12 @@ for player = 2, MAX_PLAYERS do
 end
 
 -- The AI's walking and climbing keep tests (thiscall gameState, AI, target), the same code apart
--- from the path mode they pass (0 and 2); their no-keep check (+0x2D, 9 bytes) is a wildcard
+-- from the path mode they pass (+0x6B: 0 and 2; a module can change the walking test's); their
+-- no-keep check (+0x2D, 9 bytes) and the mode are wildcards
 local KEEP_TEST = "56 8B 74 24 08 8B C6 69 C0 F4 39 00 00 03 C1 83 B8 ? ? ? ? 00 75 09 B8 01 00 00 00 5E C2 08 00"
   .. " 8B 54 24 0C 69 D2 F4 39 00 00 03 CA ? ? ? ? ? ? ? ? ? 8B 89 ? ? ? ? 8B 90 ? ? ? ?"
   .. " 0F B7 04 4D ? ? ? ? 66 85 C0 75 06 33 C0 5E C2 08 00 0F B7 0C 55 ? ? ? ? 66 85 C9 74 ED"
-  .. " 66 3B C8 74 B1 0F BF C9 6A %02X 51 0F BF D0 52 56 B9 ? ? ? ? E8"
-local KEEP_TEST_MODES = { walk = 0, climb = 2 }
+  .. " 66 3B C8 74 B1 0F BF C9 6A ? 51 0F BF D0 52 56 B9 ? ? ? ? E8"
 -- In each test, "cmp dword [target's keep entry], 0 / je open" before the areas of the two campfire
 -- entries are compared
 local KEEP_TEST_CHECK = { offset = 0x2D, bytes = "83 B9 ? ? ? ? 00 74", jump = 7, keep = "ecx + 0x%X",
@@ -250,15 +250,19 @@ end
 
 ---The gates of the AI's two keep tests, found for the player data of `b`, or nil.
 local function resolveKeepTests(b)
+  local tests = { patches.find(KEEP_TEST) }
+  if tests[1] ~= nil then
+    local ok, second = pcall(core.AOBScan, KEEP_TEST, tests[1] + 1)
+    tests[2] = ok and second or nil
+  end
+  if tests[2] == nil then
+    log(WARNING, "signpost campfire: keep tests not found")
+    return nil
+  end
   local gates = {}
-  for name, mode in pairs(KEEP_TEST_MODES) do
-    local test = patches.find(string.format(KEEP_TEST, mode))
-    if test == nil then
-      log(WARNING, "signpost campfire: " .. name .. " keep test not found")
-      return nil
-    end
-    gates[#gates + 1] = gateAt(test + KEEP_TEST_CHECK.offset, KEEP_TEST_CHECK, b.campfire0 - b.gameState)
-    if gates[#gates] == nil then return nil end
+  for index, test in ipairs(tests) do
+    gates[index] = gateAt(test + KEEP_TEST_CHECK.offset, KEEP_TEST_CHECK, b.campfire0 - b.gameState)
+    if gates[index] == nil then return nil end
   end
   return gates
 end

@@ -618,8 +618,12 @@ local function callTarget(call)
 end
 
 ---The calls in `trailName`'s render code that draw the mission number, the year and the era
----({ number, year, era }), drawNumber and drawString; nil when the game code differs.
+---({ number, year, era }), drawNumber and drawString; nil when the game code differs. Found once per
+---trail, before the year line and the labels redirect these calls.
+local titleDrawsFound = {}
 local function titleDraws(trailName)
+  local found = titleDrawsFound[trailName]
+  if found ~= nil then return found.calls, found.drawNumber, found.drawString end
   local calls = {}
   for name, offset in pairs(TITLE_DRAW_SITES[trailName]) do
     local bytes = TITLE_DRAW_BYTES[name]
@@ -634,6 +638,7 @@ local function titleDraws(trailName)
     log(WARNING, "unexpected game code for " .. trailName .. " title")
     return nil
   end
+  titleDrawsFound[trailName] = { calls = calls, drawNumber = drawNumber, drawString = drawString }
   return calls, drawNumber, drawString
 end
 
