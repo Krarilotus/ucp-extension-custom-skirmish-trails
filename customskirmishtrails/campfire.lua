@@ -19,9 +19,13 @@
 --     where the arrival clock stays at its maximum until popularity runs it down to a departure.
 -- The AI's target choice, approach tile and attack location read the target's campfire entry, so
 -- they aim at the signpost. The attack zone the approach search needs is flooded from that entry
--- and skipped for a target without a keep; it is flooded for that player. The keep-to-keep
--- reachability checks count a target without a keep as open, and the attack on an open castle
--- goes for the living lord.
+-- and skipped for a target without a keep; it is flooded for that player. The AI's walking and
+-- climbing keep tests count a target without a keep as open before they compare the path areas of
+-- the two campfire entries; for that player they compare them as for a keep. His castle is open
+-- only when the attacker's area reaches the signpost: until then the attack assaults his walls and
+-- gates, after a breach it goes for the living lord. These two gates go in when a mission first
+-- sets the signpost campfire; until then the tests stay as the game has them for extensions that
+-- bind them.
 --
 -- Every game start resets the values the patches read (signpost building, player, keep entry); a
 -- mission start and a loaded save of the mission set them again. Every function is found by an AOB
@@ -129,7 +133,47 @@ for player = 2, MAX_PLAYERS do
     bytes = "83 B9 ? ? ? ? 00 7E", jump = 7, keep = "ecx + 0x%X", disp = 2, player = player }
 end
 
+-- updateAIPlayerState, attack state 5: the walking and the climbing keep test (thiscall gameState,
+-- AI, target) on the AI and its target; either one open sets state 6
+local KEEP_TESTS = "8B 97 ? ? ? ? 52 56 B9 I(? ? ? ?) E8 I(? ? ? ?) 85 C0 75 1A 8B 87 ? ? ? ? 50 56"
+  .. " B9 ? ? ? ? E8 I(? ? ? ?) 85 C0 0F 84"
+local KEEP_TEST_CALLS = { 0x0D, 0x23 }
+-- In each test, "cmp dword [target's keep entry], 0 / je open" before the areas of the two campfire
+-- entries are compared
+local KEEP_TEST_CHECK = { offset = 0x2D, bytes = "83 B9 ? ? ? ? 00 74", jump = 7, keep = "ecx + 0x%X",
+  disp = 2, player = 0 }
+local KEEP_TESTS_FEATURE = "The AI's keep tests for the signpost campfire"
+
 local bindings = nil
+
+---The keep check `check` at `address` as a gate { address, size, skip, keep, rate }, or nil.
+---`campfire0` is player 0's campfire entry in the game state.
+local function gateAt(address, check, campfire0)
+  if not patches.matches(address, check.bytes) then
+    log(WARNING, string.format("signpost campfire: unexpected game code at 0x%X", address))
+    return nil
+  end
+  local keep = check.keep
+  if check.disp ~= nil then
+    local disp = core.readInteger(address + check.disp)
+    keep = string.format(keep, disp)
+    if disp ~= campfire0 + check.player * PLAYER_SIZE + KEEP_FROM_CAMPFIRE then
+      log(WARNING, string.format("signpost campfire: no keep check at 0x%X", address))
+      return nil
+    end
+  end
+  local jump = address + check.jump
+  local size, skip
+  if core.readByte(jump) == 0x0F then
+    size = check.jump + 6
+    skip = (address + size + core.readInteger(jump + 2)) & 0xFFFFFFFF
+  else
+    size = check.jump + 2
+    skip = address + size + string.unpack("b", string.char(core.readByte(jump + 1)))
+  end
+  return { address = address, size = size, skip = skip, keep = keep,
+    rate = check.rate and core.readInteger(address + check.rate) }
+end
 
 local function resolve(resetAddress)
   local found = {}
@@ -177,31 +221,8 @@ local function resolve(resetAddress)
   end
   local gates = {}
   for index, check in ipairs(KEEP_CHECKS) do
-    local address = economy[check.fn] + check.offset
-    if not patches.matches(address, check.bytes) then
-      log(WARNING, string.format("signpost campfire: unexpected game code at 0x%X", address))
-      return nil
-    end
-    local keep = check.keep
-    if check.disp ~= nil then
-      local disp = core.readInteger(address + check.disp)
-      keep = string.format(keep, disp)
-      if disp ~= campfire0 + check.player * PLAYER_SIZE + KEEP_FROM_CAMPFIRE then
-        log(WARNING, string.format("signpost campfire: no keep check at 0x%X", address))
-        return nil
-      end
-    end
-    local jump = address + check.jump
-    local size, skip
-    if core.readByte(jump) == 0x7E then
-      size = check.jump + 2
-      skip = address + size + string.unpack("b", string.char(core.readByte(jump + 1)))
-    else
-      size = check.jump + 6
-      skip = (address + size + core.readInteger(jump + 2)) & 0xFFFFFFFF
-    end
-    gates[index] = { address = address, size = size, skip = skip, keep = keep,
-      rate = check.rate and core.readInteger(address + check.rate) }
+    gates[index] = gateAt(economy[check.fn] + check.offset, check, campfire0)
+    if gates[index] == nil then return nil end
   end
   local arrivalJump = economy.arrivals + ARRIVAL_JUMP
   return {
@@ -223,6 +244,47 @@ local function resolve(resetAddress)
     sites = sites,
     reset = resetAddress,
   }
+end
+
+---The gates of the AI's two keep tests, found for the player data of `b`, or nil.
+local function resolveKeepTests(b)
+  local site, gameState, walk, climb = patches.extract(KEEP_TESTS)
+  if site == nil then
+    log(WARNING, "signpost campfire: keep tests not found")
+    return nil
+  end
+  if gameState ~= b.gameState then
+    log(WARNING, "signpost campfire: the keep tests read other player data")
+    return nil
+  end
+  local gates = {}
+  for index, rel in ipairs({ walk, climb }) do
+    local test = (site + KEEP_TEST_CALLS[index] + 5 + rel) & 0xFFFFFFFF
+    gates[index] = gateAt(test + KEEP_TEST_CHECK.offset, KEEP_TEST_CHECK, b.campfire0 - b.gameState)
+    if gates[index] == nil then return nil end
+  end
+  return gates
+end
+
+---Lets the signpost player through `gate`: he passes while his keep entry is KEEP_ENTRY and his
+---campfire is the signpost.
+local function insertGate(b, gate)
+  local rate = gate.rate and string.format("mov eax, 0x%X", gate.rate) or ""
+  core.insertCode(gate.address, gate.size, { core.AssemblyLambda(string.format([[
+  %s
+  cmp dword [%s], 0
+  jg pass
+  push eax
+  lea eax, [%s]
+  cmp eax, dword [KEEP_ENTRY]
+  jne other
+  mov eax, dword [eax + 0x140]
+  cmp eax, dword [SIGNPOST]
+other:
+  pop eax
+  jne near SKIP
+pass:
+  ]], rate, gate.keep, gate.keep), { KEEP_ENTRY = b.keepEntry, SIGNPOST = b.signpost, SKIP = gate.skip }) })
 end
 
 local function install(b)
@@ -335,25 +397,9 @@ local function install(b)
       push edi
       push esi
     ]], { KEEP = b.keep, SIGNPOST = b.signpost, PLAYER = b.player, KEEP_ENTRY = b.keepEntry }) })
-    -- the economy steps go on for the player whose keep entry is KEEP_ENTRY while his campfire is the
-    -- signpost
+    -- the economy steps go on for the signpost player
     for _, gate in ipairs(b.gates) do
-      local rate = gate.rate and string.format("mov eax, 0x%X", gate.rate) or ""
-      core.insertCode(gate.address, gate.size, { core.AssemblyLambda(string.format([[
-      %s
-      cmp dword [%s], 0
-      jg pass
-      push eax
-      lea eax, [%s]
-      cmp eax, dword [KEEP_ENTRY]
-      jne other
-      mov eax, dword [eax + 0x140]
-      cmp eax, dword [SIGNPOST]
-    other:
-      pop eax
-      jne near SKIP
-    pass:
-    ]], rate, gate.keep, gate.keep), { KEEP_ENTRY = b.keepEntry, SIGNPOST = b.signpost, SKIP = gate.skip }) })
+      insertGate(b, gate)
     end
     -- the signpost player's arrival goes where full housing goes
     core.insertCode(b.arrival, 6, { core.AssemblyLambda([[
@@ -369,11 +415,32 @@ end
 
 ---Installs the signpost campfire. `resetAddress` is the game's reset that runs at every game start.
 function campfire.enable(resetAddress)
-  return patches.apply("Signpost campfire in scenario missions", function()
+  local on = patches.apply("Signpost campfire in scenario missions", function()
     local b = resolve(resetAddress)
     if b == nil then return false end
     install(b)
     bindings = b
+  end)
+  if on then
+    patches.apply(KEEP_TESTS_FEATURE, function()
+      bindings.keepTests = resolveKeepTests(bindings)
+      return bindings.keepTests ~= nil
+    end)
+  end
+  return on
+end
+
+---The keep tests' gates go in when a mission first sets the signpost campfire; until then the
+---tests stay as the game has them for extensions that bind them.
+local function installKeepTests(b)
+  if b.keepTests == nil or b.keepTestsInstalled then return end
+  b.keepTestsInstalled = true
+  patches.apply(KEEP_TESTS_FEATURE, function()
+    patches.guarded(b.keepTests, function()
+      for _, gate in ipairs(b.keepTests) do
+        insertGate(b, gate)
+      end
+    end)
   end)
 end
 
@@ -461,6 +528,7 @@ function campfire.apply(mode, player, loaded, mission)
   core.writeInteger(b.player, player)
   core.writeInteger(b.keepEntry, entry + KEEP_FROM_CAMPFIRE)
   core.writeByte(b.keep, loaded and 1 or 0)
+  installKeepTests(b)
   log(INFO, string.format("%s: player %d gathers at signpost %d", mission, player, signpost))
 end
 
