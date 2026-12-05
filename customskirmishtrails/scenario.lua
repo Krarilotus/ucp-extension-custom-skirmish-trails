@@ -206,6 +206,15 @@ local EXPLODE_WORK_SIZE = 0x8DD8 -- as the game allocates it
 local PARAM = { input = 0x0C, output = 0x18, mode = 0x24, crc = 0x28, overflow = 0x30, size = 0x34 }
 local PARAM_MODE_DECODE = 2
 
+-- The start setup, after the map has loaded, sets each player's taxes to 3 (no taxes) and rations
+-- to 2, then reads the human player's rations: "mov [esi + 0xE0], 3 / mov [esi + 0xE4], 2 / mov
+-- edx, [humanSlot] / imul edx, edx, player size / mov eax, [edx + player 0's rations]". The taxes
+-- are the int before the rations. The tax slider's levels are 0 .. MAX_TAX.
+local START_TAXES = "C7 86 E0 00 00 00 03 00 00 00 C7 86 E4 00 00 00 02 00 00 00 8B 15 I(? ? ? ?)"
+  .. " 69 D2 F4 39 00 00 8B 82 I(? ? ? ?)"
+local TAXES_FROM_RATIONS = -4
+local MAX_TAX = 11
+
 local bindings = nil
 local mapLookup = nil
 local mapReader = nil -- { open, read, seek, close, path, buffer } once the map lookup is bound
@@ -799,6 +808,28 @@ local function applyCampfire(entry, trailName, index, loaded)
   campfire.apply(mode, core.readInteger(bindings.humanSlot), loaded, mission)
 end
 
+---player_tax of `mission`: the human player's tax level once its map has loaded.
+local function applyTax(b, mission)
+  local value = mission.entry.player_tax
+  if value == nil then return end
+  local where = string.format("%s mission %d", mission.trailName, mission.index)
+  local tax = math.tointeger(tonumber(value))
+  if tax == nil or tax < 0 or tax > MAX_TAX then
+    log(WARNING, string.format("%s: player_tax %s is not a tax level 0-%d; ignored", where, tostring(value), MAX_TAX))
+  elseif b.taxes == nil then
+    log(WARNING, where .. ": player_tax, and the start taxes of trail scenarios are switched off")
+  else
+    core.writeInteger(b.taxes + core.readInteger(b.humanSlot) * PLAYER_SIZE, tax)
+  end
+end
+
+---Binds the players' taxes (START_TAXES); false when the start setup reads another human slot.
+local function bindTaxes(b)
+  local _, slot, rations = patches.extract(START_TAXES)
+  if slot == nil or slot ~= b.humanSlot then return false end
+  b.taxes = rations + TAXES_FROM_RATIONS
+end
+
 local TRAIL_INDEX = {}
 for index, name in pairs(memory.TRAIL_TYPES) do
   TRAIL_INDEX[name] = index
@@ -834,6 +865,7 @@ local function launch(b, mission, how)
   buildings.apply(mission.entry)
   -- scenario_campfire "signpost": the human player's peasants gather at a signpost
   applyCampfire(mission.entry, mission.trailName, mission.index, false)
+  applyTax(b, mission)
   -- scenario_briefing: the mission's own briefing text instead of the map's description
   local briefing = mission.entry.scenario_briefing
   if type(briefing) == "string" and briefing ~= "" then
@@ -1285,6 +1317,7 @@ function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold, camp
   if not installed then return false, true end
   patches.apply("Door previews at a scenario mission's Start", bindListSelection, result)
   bindings = result
+  patches.apply("Start taxes in trail scenarios", bindTaxes, result)
   if campfires then campfire.enable(result.resetAddress) end
   return true, true
 end

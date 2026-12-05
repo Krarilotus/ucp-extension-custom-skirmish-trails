@@ -97,6 +97,12 @@
         "signpost"
       ]
     },
+    "player_tax": {
+      "description": "Scenario and skirmish_scenario missions only: the human player's tax level at the start, as on the game's tax slider: 0-2 bribes, 3 no taxes (the game's start), 4 low taxes, up to 11. Omit to keep the game's start.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 11
+    },
     "scenario_briefing": {
       "description": "Scenario missions only: the game's briefing text for this mission, shown instead of the map's own description, at most 999 bytes. A language file can give its own; omit to keep the map's text.",
       "type": "string"
