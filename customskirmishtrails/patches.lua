@@ -660,12 +660,15 @@ function patches.labelMissions(trailName, labels)
   if calls == nil or modifier.TransformText == nil then return false end
   local capacity = patches.CAPACITY[trailName]
   local texts = core.allocate(4 * capacity, true)
-  for mission, label in pairs(labels) do
-    local text = modifier:TransformText(label)
-    local address = core.allocate(#text + 1, true)
-    core.writeString(address, text)
-    core.writeInteger(texts + 4 * (mission - 1), address)
-  end
+  -- the game's text encoding is known once its texts are loaded (afterInit)
+  hooks.registerHookCallback("afterInit", function()
+    for mission, label in pairs(labels) do
+      local text = modifier:TransformText(label)
+      local address = core.allocate(#text + 1, true)
+      core.writeString(address, text)
+      core.writeInteger(texts + 4 * (mission - 1), address)
+    end
+  end)
   local stub = core.allocateAssembly([[
     mov eax, dword [esp + 4]
     dec eax
