@@ -28,8 +28,7 @@
 -- bind them.
 --
 -- Every game start resets the values the patches read (signpost building, player, keep entry); a
--- mission start and a loaded save of the mission set them again. Every function is found by an AOB
--- that matches once in Stronghold Crusader.exe and Stronghold_Crusader_Extreme.exe 1.41.
+-- mission start and a loaded save of the mission set them again.
 
 local patches = require("customskirmishtrails.patches")
 
@@ -55,7 +54,7 @@ local AOBS = {
     .. " 83 F8 02 74 3D",
   -- placeKeep, the campfire's entry: "push 8 / ... / push player / push building / mov ecx,
   -- gameState / call computeBuildingCategoryEntryPoint"
-  campEntry = "6A 08 89 44 24 38 89 4C 24 48 66 89 91 ? ? ? ? 55 50 B9 I(? ? ? ?) E8 I(? ? ? ?)",
+  campEntry = "6A 08 89 44 24 38 89 4C 24 48 66 89 91 ? ? ? ? 55 50 B9 I(? ? ? ?) @(E8 ? ? ? ?)",
   -- placeKeep, the campfire's seats: tile(y + dy[k], x + dx[k]) for k = 0..23
   campSeats = "0F BF 82 I(? ? ? ?) 03 04 CD I(? ? ? ?) 0F BF 92 ? ? ? ? 8D 04 40 8B 04 85 I(? ? ? ?) 03 C2"
     .. " 8B 54 24 ? 03 04 CD ? ? ? ? 69 D2 CB 00 00 00 03 D1 89 04 95",
@@ -78,7 +77,6 @@ local KEEP_FROM_CAMPFIRE = -0x140      -- player data: keep entry +0x94, campfir
 local STOCKPILE_FROM_CAMPFIRE = -0x118 -- stockpile entry +0xBC
 local ENTRY_X, ENTRY_Y = 4, 8
 local CAMPFIRE_CATEGORY = 8            -- the campfire's slot in the player's building entries
-local ENTRY_CALL = 0x18                -- the campEntry AOB's call
 local SEATS = 24
 local MAX_PLAYERS = 8
 
@@ -187,8 +185,7 @@ local function resolve(resetAddress)
     end
     found[name] = { address = address, a, b, c, d }
   end
-  local entryCall = found.campEntry.address + ENTRY_CALL
-  local entryPoint = (entryCall + 5 + found.campEntry[2]) & 0xFFFFFFFF
+  local entryPoint = found.campEntry[2]
   local sites = {}
   for name, site in pairs(SITES) do
     local base = name == "entryFlag" and entryPoint or found[name].address
@@ -437,6 +434,9 @@ local function installKeepTests(b)
   if b.keepTests == nil or b.keepTestsInstalled then return end
   b.keepTestsInstalled = true
   patches.apply(KEEP_TESTS_FEATURE, function()
+    for _, gate in ipairs(b.keepTests) do
+      if not patches.matches(gate.address, KEEP_TEST_CHECK.bytes) then return false end
+    end
     patches.guarded(b.keepTests, function()
       for _, gate in ipairs(b.keepTests) do
         insertGate(b, gate)
@@ -530,7 +530,7 @@ function campfire.apply(mode, player, loaded, mission)
   core.writeInteger(b.keepEntry, entry + KEEP_FROM_CAMPFIRE)
   core.writeByte(b.keep, loaded and 1 or 0)
   installKeepTests(b)
-  log(INFO, string.format("%s: player %d gathers at signpost %d", mission, player, signpost))
+  log(VERBOSE, string.format("%s: player %d gathers at signpost %d", mission, player, signpost))
 end
 
 return campfire

@@ -314,7 +314,7 @@ local state = {
 
 ---`aob` (as for utils.AOBExtract) without its capture marks, as core.scanForAOB and core.matchesAOB take it.
 function patches.plain(aob)
-  return (aob:gsub("I%(", ""):gsub("%)", ""))
+  return (aob:gsub("[I@]%(", ""):gsub("%)", ""))
 end
 
 local matchesByPattern = {}
@@ -614,7 +614,7 @@ function patches.shiftTrailTexts(trailName, origin)
 end
 
 local function callTarget(call)
-  return (call + 5 + core.readInteger(call + 1)) & 0xFFFFFFFF
+  return select(2, utils.AOBExtract("@(E8 ? ? ? ?)", call, call))
 end
 
 ---The calls in `trailName`'s render code that draw the mission number, the year and the era
@@ -1048,7 +1048,7 @@ function patches.bindScenarioPlayerName()
   local site = siteAddress(PROFILE_NAME_SITE, "the player profile name")
   local arrays = nameArrays()
   if site == nil or not arrays or core.readInteger(site + 13) ~= arrays.long + NAME_STRIDE then return false end
-  local getter = (site + 12 + core.readInteger(site + 8)) & 0xFFFFFFFF
+  local getter = callTarget(site + 7)
   -- UserTextHandler::getTextArrayPointer(0) returns the first text field of the handler.
   if not matches(getter, "8B 44 24 04 69 C0 FA 00 00 00 8D 84 08 50 01 00 00 C2 04 00") then return false end
   state.profileName = core.readInteger(site + 3) + core.readInteger(getter + 13)
