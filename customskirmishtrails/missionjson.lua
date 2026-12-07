@@ -19,15 +19,20 @@
 --     "unit_limit": { "formula": { "base": 2500, "offset": 40 } }
 --                or { "by_alive": [ { "lords": 1, "limit": 2000 }, { "lords": 8, "limit": 250 } ] },
 --     "extra": { "column": "value" }    anything else, so that nothing is lost
---     "win": { "when": { ... } }, "lose": { ... }, "map_events": true   format 2 only
+--     "win": { "when": { ... } }, "lose": { ... },   format 2 only
+--     "map_events": true or { "fair": { "players": "everyone" } }
 --   }
 --
 local missionjson = {}
 
 missionjson.FORMAT = 1
 missionjson.LATEST = 2
-local RULE_FIELDS = { win = "table", lose = "table", map_events = "boolean" }
-local TYPE_NAMES = { table = "an object", boolean = "true or false" }
+-- rule field -> the Lua types of its value, and their name in errors
+local RULE_FIELDS = {
+  win = { types = { table = true }, name = "an object" },
+  lose = { types = { table = true }, name = "an object" },
+  map_events = { types = { boolean = true, table = true }, name = "true, false or an object" },
+}
 -- csv cells -> the mission's rules ({ win, lose, map_events }) of a format 2 file
 local rulesOf = setmetatable({}, { __mode = "k" })
 
@@ -184,8 +189,8 @@ function missionjson.toRow(data, reverseMapping, file)
   local rules = nil
   for key, value in pairs(data) do
     if data.format == missionjson.LATEST and RULE_FIELDS[key] then
-      if type(value) ~= RULE_FIELDS[key] then
-        error(string.format("%s: %s must be %s", file, key, TYPE_NAMES[RULE_FIELDS[key]]))
+      if not RULE_FIELDS[key].types[type(value)] then
+        error(string.format("%s: %s must be %s", file, key, RULE_FIELDS[key].name))
       end
       rules = rules or {}
       rules[key] = value

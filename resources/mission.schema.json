@@ -339,8 +339,8 @@
       "$ref": "#/definitions/rule"
     },
     "map_events": {
-      "description": "Format 2: true runs the map's own events (made in the map editor) in a skirmish or skirmish_scenario mission; their Win and Lose end a skirmish_scenario. Left out or false: they don't run. A scenario mission always runs them.",
-      "type": "boolean"
+      "description": "Format 2: true runs the map's own events (made in the map editor) in a skirmish or skirmish_scenario mission; their Win and Lose end a skirmish_scenario. Left out or false: they don't run. A scenario mission always runs them. { \"fair\": { \"players\": players } } runs them too, and the players named get the popularity of your Traveling Fair once you have it.",
+      "type": ["boolean", "object"]
     },
     "extra": {
       "description": "Additional CSV columns as text, with conflicting values overriding structured fields; omit if you have none.",
