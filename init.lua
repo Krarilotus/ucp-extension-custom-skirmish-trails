@@ -39,7 +39,7 @@ local MAP_OVERRIDES = {}
 local LOCKED_TEXTS = {}
 -- per trail: the game's mission table its missions are committed to
 local MISSION_TABLES = {}
--- mission entry -> its rules: win, lose, map_events, events (mission file format 2)
+-- mission entry -> its rules: win, lose, map_events, events, pillage (mission file format 2)
 local MISSION_RULES = setmetatable({}, { __mode = "k" })
 
 local currentEntry = memory.currentEntry

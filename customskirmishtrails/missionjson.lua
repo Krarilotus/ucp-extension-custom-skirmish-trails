@@ -1,6 +1,6 @@
 -- Mission JSON files: one trail csv line as a structured JSON object, and back. Format 2 adds the
--- mission's rules (Scenario Events' rules format: win, lose, map_events, events), kept beside the csv
--- cells.
+-- mission's rules (Scenario Events' rules format: win, lose, map_events, events, pillage), kept
+-- beside the csv cells.
 --
 --   {
 --     "format": 1,
@@ -23,6 +23,7 @@
 --     "win": { "when": { ... } }, "lose": { ... },   format 2 only
 --     "map_events": true or { "fair": { "players": "everyone", "months": 600 } },
 --     "events": [ { "id": "...", "when": { ... }, "do": [ { "fair": {} } ] } ]       format 2 only
+--     "pillage": { "percent": 50, "structures": [ "walls", "granary" ], "players": "you" }
 --   }
 --
 local missionjson = {}
@@ -35,8 +36,9 @@ local RULE_FIELDS = {
   lose = { types = { table = true }, name = "an object" },
   map_events = { types = { boolean = true, table = true }, name = "true, false or an object" },
   events = { types = { table = true }, name = "a list" },
+  pillage = { types = { table = true }, name = "an object" },
 }
--- csv cells -> the mission's rules ({ win, lose, map_events, events }) of a format 2 file
+-- csv cells -> the mission's rules ({ win, lose, map_events, events, pillage }) of a format 2 file
 local rulesOf = setmetatable({}, { __mode = "k" })
 
 local ADVANTAGE = { "human_large", "human_small", "neutral", "ai_small", "ai_large" }
@@ -275,7 +277,8 @@ function missionjson.toRow(data, reverseMapping, file)
   return cells
 end
 
----The rules (win, lose, map_events, events) of the mission file that gave `cells` (toRow), or nil.
+---The rules (win, lose, map_events, events, pillage) of the mission file that gave `cells`
+---(toRow), or nil.
 function missionjson.rules(cells)
   return cells and rulesOf[cells]
 end

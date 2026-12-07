@@ -137,6 +137,8 @@ A format-2 mission file may also have `events`: each runs its actions on a day i
 ]
 ```
 
+A format-2 mission file may also set `pillage`: `{ "percent": 50, "structures": ["walls", "granary", "round_tower"], "players": "you" }`. When one of the `players` destroys a listed structure of an enemy, they receive `percent` % (50 when left out) of its build cost, part by part; a wall tile counts as half a stone. Gold always arrives, goods only into a store with room. Structures are named as in `buildable`, except engines, the moat, braziers and the wall pieces; `walls` names every wall tile. Demolitions, cedes and a lost lord's buildings pay nothing.
+
 A JSON source uses `json_folder` mission data, including when `data_mode` is omitted. For a route of files, each node names its mission file and position. Use `tools/convert_trail.py` to switch formats. See [Author a trail](../README.md#author-a-trail).
 
 For one release, an empty source field lets old profiles load their settings and CSV paths as before. The legacy `csv` and `automatic` modes apply only to those profiles.
