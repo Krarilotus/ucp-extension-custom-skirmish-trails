@@ -10,7 +10,7 @@
       "type": "string"
     },
     "format": {
-      "description": "Required mission file format number: 1, or 2 for a mission with win and lose rules.",
+      "description": "Required mission file format number: 1, or 2 for a mission with win and lose rules or map_events.",
       "enum": [1, 2]
     },
     "map_name": {
@@ -338,6 +338,10 @@
       "description": "Format 2: who loses once a condition holds, as for win; every other player in the game wins. A lose that holds wins over a win on the same day.",
       "$ref": "#/definitions/rule"
     },
+    "map_events": {
+      "description": "Format 2: true runs the map's own events (made in the map editor) in a skirmish or skirmish_scenario mission; their Win and Lose end a skirmish_scenario. Left out or false: they don't run. A scenario mission always runs them.",
+      "type": "boolean"
+    },
     "extra": {
       "description": "Additional CSV columns as text, with conflicting values overriding structured fields; omit if you have none.",
       "type": "object",
@@ -352,7 +356,7 @@
     "players"
   ],
   "if": { "properties": { "format": { "const": 1 } } },
-  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] } ] } },
+  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] }, { "required": ["map_events"] } ] } },
   "definitions": {
     "rule": {
       "type": "object",

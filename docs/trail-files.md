@@ -126,6 +126,8 @@ A mission file of format 2 (`"format": 2`) may also have `win` and `lose`: who w
 }
 ```
 
+A format-2 mission file may also set `map_events`: `true` runs the map's own events, made in the map editor, in a `skirmish` or `skirmish_scenario` mission as a scenario runs them; an event dated before the mission's start runs on its first day. In a `skirmish_scenario` the map's Win and Lose events end the mission as a win or a loss, and a loss on the same day wins over any win. Left out or `false`, the map's events don't run. A `scenario` mission always runs them. Saves keep the setting the game started with; Scenario Events' option "Scenario events in skirmish" switches it off for every mission.
+
 A JSON source uses `json_folder` mission data, including when `data_mode` is omitted. For a route of files, each node names its mission file and position. Use `tools/convert_trail.py` to switch formats. See [Author a trail](../README.md#author-a-trail).
 
 For one release, an empty source field lets old profiles load their settings and CSV paths as before. The legacy `csv` and `automatic` modes apply only to those profiles.
