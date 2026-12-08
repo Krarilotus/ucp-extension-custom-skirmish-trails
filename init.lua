@@ -21,6 +21,7 @@ local markers = require("customskirmishtrails.markers")
 local route = require("customskirmishtrails.route")
 local screen = require("customskirmishtrails.screen")
 local missionjson = require("customskirmishtrails.missionjson")
+local outcomes = require("customskirmishtrails.outcomes")
 
 local REGISTRY = memory.REGISTRY
 local fetchCurrentTrail = memory.fetchCurrentTrail
@@ -39,7 +40,7 @@ local MAP_OVERRIDES = {}
 local LOCKED_TEXTS = {}
 -- per trail: the game's mission table its missions are committed to
 local MISSION_TABLES = {}
--- mission entry -> its rules: win, lose, map_events, events, pillage (mission file format 2)
+-- mission entry -> its rules: win, lose, map_events, events, pillage, teams (mission file format 2)
 local MISSION_RULES = setmetatable({}, { __mode = "k" })
 
 local currentEntry = memory.currentEntry
@@ -331,6 +332,7 @@ local function readTrailSource(config, trail)
   end
   for index, entry in ipairs(entries) do
     MISSION_RULES[entry] = missionjson.rules(jsonRows and jsonRows[index])
+    outcomes.set(entry, trail.name, missionjson.memory(jsonRows and jsonRows[index]))
   end
   return settings, entries, sourcePath
 end
@@ -405,11 +407,11 @@ return {
       end
     end
     if next(trailSettings) == nil and next(trailEntries) == nil then return end
-    if next(MISSION_RULES) ~= nil then
-      -- the rules of the trail mission a game plays, asked as it starts
+    if next(MISSION_RULES) ~= nil or outcomes.used() then
+      -- the rules of the trail mission a game plays, asked as it starts, with its trail's memory
       modules["scenario-events"]:registerMissionRules(function(kind)
         local entry = scenario.playedEntry(kind)
-        return entry ~= nil and MISSION_RULES[entry] or nil
+        return entry ~= nil and outcomes.rules(entry, MISSION_RULES[entry]) or nil
       end)
     end
 
@@ -480,6 +482,10 @@ return {
             return progress.install(trail.name, stateFile("progress", settings), missionCounts[trail.name],
               startDates[trail.name] or patches.VANILLA_START_MONTHS[trail.name], settings.chickenMonths or 1200)
           end)
+        end
+        if outcomes.used(trail.name) then
+          outcomes.install(trail.name, stateFile("outcomes", settings))
+          patches.apply(trail.type .. " trail memory", progress.installOutcomes, trail.name)
         end
         local okRoute, sides = pcall(installRoute, trail, settings, missionCounts[trail.name])
         if not okRoute then

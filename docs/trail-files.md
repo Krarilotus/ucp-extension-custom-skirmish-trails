@@ -139,6 +139,15 @@ A format-2 mission file may also have `events`: each runs its actions on a day i
 
 A format-2 mission file may also set `pillage`: `{ "percent": 50, "structures": ["walls", "granary", "round_tower"], "players": "you" }`. When one of the `players` destroys a listed structure of an enemy, they receive `percent` % (50 when left out) of its build cost, part by part; a wall tile counts as half a stone. Gold always arrives, goods only into a store with room. Structures are named as in `buildable`, except engines, the moat, braziers and the wall pieces; `walls` names every wall tile. Demolitions, cedes and a lost lord's buildings pay nothing.
 
+A format-2 mission file may also set `teams`, `{ "green": 2 }`: those players change to these teams on the game's first day (0 for no team); the briefing still shows the map's teams.
+
+A format-2 mission file may also have a trail memory. `remember` names outcomes, each with a condition as in `win`: at each win of the mission, an outcome is kept when its condition holds and dropped when it doesn't, so the last win counts; a chicken skip changes nothing. `remembered` gives a mission other rules while an outcome is kept: its fields (`win`, `lose`, `map_events`, `events`, `pillage`, `teams`) replace the mission's own as a game starts, in the order of the outcomes' names. The outcomes are kept per trail_id in the user data file `outcomes-<trail_id>.txt`; saves keep the rules their game started with.
+
+```json
+"remember": { "rat_killed_richard": { "lord_killed_by": { "player": "yellow", "killer": "orange" } } }
+"remembered": { "rat_killed_richard": { "teams": { "green": 2 } } }
+```
+
 A JSON source uses `json_folder` mission data, including when `data_mode` is omitted. For a route of files, each node names its mission file and position. Use `tools/convert_trail.py` to switch formats. See [Author a trail](../README.md#author-a-trail).
 
 For one release, an empty source field lets old profiles load their settings and CSV paths as before. The legacy `csv` and `automatic` modes apply only to those profiles.
