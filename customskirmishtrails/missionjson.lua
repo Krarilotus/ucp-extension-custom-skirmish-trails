@@ -195,8 +195,13 @@ function missionjson.toRow(data, reverseMapping, file)
       if not RULE_FIELDS[key].types[type(value)] then
         error(string.format("%s: %s must be %s", file, key, RULE_FIELDS[key].name))
       end
-      rules = rules or {}
-      rules[key] = value
+      if key == "events" then
+        checkArray(value, math.maxinteger, file .. ": events")
+      end
+      if key ~= "events" or #value > 0 then
+        rules = rules or {}
+        rules[key] = value
+      end
     elseif data.format == missionjson.LATEST and not STRUCTURED_FIELDS[key] then
       log(WARNING, string.format("%s: unrecognized mission field %s; ignored", file, tostring(key)))
     elseif not STRUCTURED_FIELDS[key] then
