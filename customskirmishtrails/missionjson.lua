@@ -20,7 +20,7 @@
 --                or { "by_alive": [ { "lords": 1, "limit": 2000 }, { "lords": 8, "limit": 250 } ] },
 --     "extra": { "column": "value" }    anything else, so that nothing is lost
 --     "win": { "when": { ... } }, "lose": { ... },   format 2 only
---     "map_events": true or { "fair": { "players": "everyone" } }
+--     "map_events": true or { "fair": { "players": "everyone", "months": 600 } }
 --   }
 --
 local missionjson = {}
