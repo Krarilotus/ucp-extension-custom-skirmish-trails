@@ -970,6 +970,11 @@ function patches.moveScenarioDate(trailName, mission)
   local dates = d and d.missions[trailName]
   if dates == nil then return end
   local date = core.readInteger(dates + (mission - 1) * 4)
+  -- a side mission's row has no trail date: it starts on the latest date of the rows before it
+  for row = 1, date <= 0 and mission - 1 or 0 do
+    date = math.max(date, core.readInteger(dates + (row - 1) * 4))
+  end
+  if date <= 0 then return end
   core.writeInteger(d.starts[trailName], date)
   local delta = date - (core.readInteger(d.year) * 12 + core.readInteger(d.month))
   if delta == 0 then return end
