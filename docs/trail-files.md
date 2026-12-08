@@ -128,7 +128,7 @@ A mission file of format 2 (`"format": 2`) may also have `win` and `lose`: who w
 
 A format-2 mission file may also set `map_events`: `true` runs the map's own events, made in the map editor, in a `skirmish` or `skirmish_scenario` mission as a scenario runs them; an event dated before the mission's start runs on its first day. In a `skirmish_scenario` the map's Win and Lose events end the mission as a win or a loss, and a loss on the same day wins over any win. Left out or `false`, the map's events don't run. `"map_events": { "fair": { "players": "everyone", "months": 600 } }` runs them too, and from the day a Traveling Fair's performers arrive the players named (as in `win`) get the Fair's popularity for that many months, or for the rest of the mission without `months`. A `scenario` mission always runs them. Saves keep the setting the game started with; Scenario Events' option "Scenario events in skirmish" switches it off for every mission.
 
-A format-2 mission file may also have `events`: each runs its actions on a day its own condition holds, in every mission type. With `for_each` an event is checked for each player named, as `them`; `every` brings it back that many months after a visit, `times` limits the visits (both counted per player), and `lasts` sets how many months the lasting effect of its actions holds. The first action is `fair`: the players named get a Traveling Fair's popularity. The format is [Scenario Events' rules](https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json). Saves keep the events the game started with.
+A format-2 mission file may also have `events`: each runs its actions on a day its own condition holds, in every mission type. With `for_each` an event is checked for each player named, as `them`; `every` brings it back that many months after a visit, `times` limits the visits (both counted per player), and `lasts` sets how many months the lasting effect of its actions holds. The first action is `fair`: the players named get a Traveling Fair's popularity; `say` shows a text in the game's message line. The format is [Scenario Events' rules](https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json). Saves keep the events the game started with.
 
 ```json
 "events": [
@@ -166,7 +166,7 @@ The mission data holds one set of texts, the default language. Each further lang
 }
 ```
 
-Validate language files with [the language-file schema](../resources/trail-language.schema.json). Missions are found by their number, or by their node id when the trail's route names its missions by file (`"door05": { ... }`). A text a language file does not have shows the mission data's text; strict mode lists those.
+Validate language files with [the language-file schema](../resources/trail-language.schema.json). Missions are found by their number, or by their node id when the trail's route names its missions by file (`"door05": { ... }`). A text a language file does not have shows the mission data's text; strict mode lists those. A mission's `"events": { "fair-paid": "..." }` gives the text of the `say` actions of its event with that id.
 
 ## Strict mode
 Set `custom-skirmish-trails.csv.strict_format` in your profile or preset to see detailed startup diagnostics for CSV, mission, language and trail settings files. Leave it off for summary warnings.

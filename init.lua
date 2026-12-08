@@ -42,6 +42,8 @@ local LOCKED_TEXTS = {}
 local MISSION_TABLES = {}
 -- mission entry -> its rules: win, lose, map_events, events, pillage, teams (mission file format 2)
 local MISSION_RULES = setmetatable({}, { __mode = "k" })
+-- mission entry -> the texts of its events' `say` actions in the game language, by event id
+local EVENT_TEXTS = setmetatable({}, { __mode = "k" })
 
 local currentEntry = memory.currentEntry
 
@@ -91,6 +93,7 @@ end
 local function applyTrail(trailName, result, missions, languageTexts, startInstalled, keys)
   textsModule.apply(languageTexts, result, keys)
   for index, entry in ipairs(result) do
+    EVENT_TEXTS[entry] = languageTexts and languageTexts.events[textsModule.missionKey(index, keys)]
     interface.applyColors(entry, string.format("%s mission %d", trailName, index))
     if scenario.difficultyScaling(entry) == nil then
       log(WARNING, string.format("%s mission %d: unknown difficulty_scaling '%s'; vanilla is used",
@@ -411,7 +414,10 @@ return {
       -- the rules of the trail mission a game plays, asked as it starts, with its trail's memory
       modules["scenario-events"]:registerMissionRules(function(kind)
         local entry = scenario.playedEntry(kind)
-        return entry ~= nil and outcomes.rules(entry, MISSION_RULES[entry]) or nil
+        if entry == nil then return nil end
+        local rules = outcomes.rules(entry, MISSION_RULES[entry])
+        textsModule.localize(rules, EVENT_TEXTS[entry])
+        return rules
       end)
     end
 

@@ -98,6 +98,14 @@
             "scenario_briefing": {
               "description": "Translated briefing text of a scenario mission, shown instead of the map's own description; omission keeps the original text.",
               "type": "string"
+            },
+            "events": {
+              "description": "Translated texts of the mission's events, by event id: the text of that event's say actions; omission keeps the original text.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         }
