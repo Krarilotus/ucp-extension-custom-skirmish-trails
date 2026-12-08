@@ -866,10 +866,15 @@ function patches.bindTrailEnd(trailName)
 end
 
 ---The address of the months-taken array of `trailName` (one 4-byte entry per mission: the months
----its win took, -1200 when a chicken skipped it, -1 before it is played), or nil.
+---its win took, -1200 when a chicken skipped it, -1 before it is played), or nil. Read once, before
+---guardMonthsTaken changes the site.
+local monthsTakenAt = {}
 function patches.monthsTaken(trailName)
-  local site = siteAddress(MONTHS_TAKEN_SITES[trailName], trailName .. " months taken")
-  return site and core.readInteger(site + 9) or nil
+  if monthsTakenAt[trailName] == nil then
+    local site = siteAddress(MONTHS_TAKEN_SITES[trailName], trailName .. " months taken")
+    monthsTakenAt[trailName] = site and core.readInteger(site + 9) or false
+  end
+  return monthsTakenAt[trailName] or nil
 end
 
 ---For a count below 0, which a scenario map dated before its mission's trail date gives, or of
@@ -879,7 +884,7 @@ function patches.guardMonthsTaken()
   local sites = {}
   for trailName, site in pairs(MONTHS_TAKEN_SITES) do
     local address = siteAddress(site, trailName .. " months taken")
-    if address == nil then return false end
+    if address == nil or patches.monthsTaken(trailName) == nil then return false end
     table.insert(sites, { address = address, size = 6 })
   end
   patches.guarded(sites, function()
