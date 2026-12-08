@@ -128,6 +128,15 @@ A mission file of format 2 (`"format": 2`) may also have `win` and `lose`: who w
 
 A format-2 mission file may also set `map_events`: `true` runs the map's own events, made in the map editor, in a `skirmish` or `skirmish_scenario` mission as a scenario runs them; an event dated before the mission's start runs on its first day. In a `skirmish_scenario` the map's Win and Lose events end the mission as a win or a loss, and a loss on the same day wins over any win. Left out or `false`, the map's events don't run. `"map_events": { "fair": { "players": "everyone", "months": 600 } }` runs them too, and from the day a Traveling Fair's performers arrive the players named (as in `win`) get the Fair's popularity for that many months, or for the rest of the mission without `months`. A `scenario` mission always runs them. Saves keep the setting the game started with; Scenario Events' option "Scenario events in skirmish" switches it off for every mission.
 
+A format-2 mission file may also have `events`: each runs its actions on a day its own condition holds, in every mission type. With `for_each` an event is checked for each player named, as `them`; `every` brings it back that many months after a visit, `times` limits the visits (both counted per player), and `lasts` sets how many months the lasting effect of its actions holds. The first action is `fair`: the players named get a Traveling Fair's popularity. The format is [Scenario Events' rules](https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json). Saves keep the events the game started with.
+
+```json
+"events": [
+  { "id": "enemy-fair", "for_each": "enemies", "when": { "lord_alive": { "player": "them" } },
+    "do": [ { "fair": {} } ], "every": 12, "times": 3, "lasts": 2 }
+]
+```
+
 A JSON source uses `json_folder` mission data, including when `data_mode` is omitted. For a route of files, each node names its mission file and position. Use `tools/convert_trail.py` to switch formats. See [Author a trail](../README.md#author-a-trail).
 
 For one release, an empty source field lets old profiles load their settings and CSV paths as before. The legacy `csv` and `automatic` modes apply only to those profiles.

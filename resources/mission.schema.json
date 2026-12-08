@@ -10,7 +10,7 @@
       "type": "string"
     },
     "format": {
-      "description": "Required mission file format number: 1, or 2 for a mission with win and lose rules or map_events.",
+      "description": "Required mission file format number: 1, or 2 for a mission with win and lose rules, map_events or events.",
       "enum": [1, 2]
     },
     "map_name": {
@@ -342,6 +342,11 @@
       "description": "Format 2: true runs the map's own events (made in the map editor) in a skirmish or skirmish_scenario mission; their Win and Lose end a skirmish_scenario. Left out or false: they don't run. A scenario mission always runs them. { \"fair\": { \"players\": players } } runs them too, and the players named get the popularity of your Traveling Fair once you have it.",
       "type": ["boolean", "object"]
     },
+    "events": {
+      "description": "Format 2: events that run actions when their own condition holds, for each player of for_each (as them) or once for the game, with every, times and lasts. The event format is Scenario Events' rules: https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json",
+      "type": "array",
+      "items": { "type": "object", "required": ["id", "when", "do"] }
+    },
     "extra": {
       "description": "Additional CSV columns as text, with conflicting values overriding structured fields; omit if you have none.",
       "type": "object",
@@ -356,7 +361,7 @@
     "players"
   ],
   "if": { "properties": { "format": { "const": 1 } } },
-  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] }, { "required": ["map_events"] } ] } },
+  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] }, { "required": ["map_events"] }, { "required": ["events"] } ] } },
   "definitions": {
     "rule": {
       "type": "object",
