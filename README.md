@@ -63,5 +63,6 @@ Turn on Author > Trail editor in the launcher's options to get Edit on the trail
 2. Check tests every mission as the game reads it and goes to the first problem.
 3. Save draft keeps the edited mission files in the user data folder, in `drafts/<trail>/`. Edit opens the draft again.
 4. Export writes a plugin folder, `exports/<trail>-edited/`, with the trail settings file and all its mission files. Export needs a clean Check. Copy the folder into `ucp/plugins` and choose its settings file as the trail source.
+5. Closing with unsaved changes, by Close, Esc or a right-click, asks first: Save draft, Close without saving, or Back to the editor.
 
 The editor changes only the fields you edit. Every other value, `null` included, stays as the file has it.

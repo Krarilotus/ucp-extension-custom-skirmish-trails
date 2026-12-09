@@ -23,7 +23,6 @@ local screen = require("customskirmishtrails.screen")
 local missionjson = require("customskirmishtrails.missionjson")
 local outcomes = require("customskirmishtrails.outcomes")
 local editor = require("customskirmishtrails.editor")
-local editorTexts = require("customskirmishtrails.editortexts")
 
 local REGISTRY = memory.REGISTRY
 local fetchCurrentTrail = memory.fetchCurrentTrail
@@ -754,9 +753,6 @@ return {
   editorMenu = function(self)
     return patches.trailMenuStruct()
   end,
-  editorTexts = function(self)
-    return editorTexts()
-  end,
   editorOpen = function(self)
     return editor.open(memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)])
   end,
@@ -790,5 +786,5 @@ return {
     "setTradeable",
     "setProducible",
   },
-  proxy = { ignored = { "editorTexts", "editorOpen", "editorSetPillage", "editorCheck" } },
+  proxy = { ignored = { "editorOpen", "editorSetPillage", "editorCheck" } },
 }
