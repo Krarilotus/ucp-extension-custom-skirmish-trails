@@ -65,10 +65,10 @@ end
 panel = pillagePanel.create({ group = group, x = MAIN, y = 94, width = MAIN_WIDTH, height = 556,
   onChange = function(rule)
     if view == nil or view.missions[current] == nil then return end
-    local row, state = TRAILS:editorSetPillage(current, rule)
+    local result = TRAILS:editorSetPillage(current, rule)
     view.missions[current].pillage = rule
-    setRow(current, row)
-    draft.text = draftText(state or "unsaved")
+    setRow(current, result.row)
+    draft.text = draftText(result.state or "unsaved")
   end })
 
 group:add(info, { x = LEFT, y = 652, width = WIDTH - 2 * LEFT, height = 36 })
@@ -105,23 +105,24 @@ check = group:add(C:createButton({ text = texts.check, info = texts.check_info, 
 end }), { x = LEFT, y = 690, width = 150, height = 26 })
 group:add(C:createButton({ text = texts.save_draft, info = texts.save_draft_info, onClick = function()
   if view == nil then return end
-  local ok, result = TRAILS:editorSaveDraft()
-  info.text = ok and string.format(texts.saved, result) or string.format(texts.write_failed, tostring(result))
-  if ok then
+  local saved = TRAILS:editorSaveDraft()
+  info.text = saved.ok and string.format(texts.saved, saved.result)
+    or string.format(texts.write_failed, tostring(saved.result))
+  if saved.ok then
     draft.text = draftText("saved")
     for index, mission in ipairs(view.missions) do list.rows[index] = { text = mission.text, summary = mission.summary } end
   end
 end }), { x = LEFT + 160, y = 690, width = 170, height = 26 })
 group:add(C:createButton({ text = texts.export, info = texts.export_info, onClick = function()
   if view == nil then return end
-  local ok, result = TRAILS:editorExport()
-  if ok then
-    info.text = string.format(texts.exported, result)
-  elseif type(result) == "number" then
+  local exported = TRAILS:editorExport()
+  if exported.ok then
+    info.text = string.format(texts.exported, exported.result)
+  elseif type(exported.result) == "number" then
     runCheck()
-    info.text = string.format(texts.export_blocked, result)
+    info.text = string.format(texts.export_blocked, exported.result)
   else
-    info.text = string.format(texts.write_failed, tostring(result))
+    info.text = string.format(texts.write_failed, tostring(exported.result))
   end
 end }), { x = LEFT + 340, y = 690, width = 150, height = 26 })
 local requestClose
@@ -148,12 +149,12 @@ end
 
 local closeButtons = {
   { text = texts.save_draft, onClick = function()
-    local ok, result = TRAILS:editorSaveDraft()
-    if ok then
+    local saved = TRAILS:editorSaveDraft()
+    if saved.ok then
       close()
     else
       back()
-      info.text = string.format(texts.write_failed, tostring(result))
+      info.text = string.format(texts.write_failed, tostring(saved.result))
     end
   end },
   { text = texts.close_discard, onClick = close },
@@ -176,7 +177,8 @@ end
 
 -- Opens the editor on the trail the trail screen shows.
 local function open()
-  local opened, reason, file = TRAILS:editorOpen()
+  local result = TRAILS:editorOpen()
+  local opened, reason, file = result.view, result.reason, result.file
   view, current, asking = opened, 1, false
   check.text = texts.check
   local rows = {}

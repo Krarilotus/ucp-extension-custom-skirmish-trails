@@ -420,7 +420,8 @@ return {
     if type(config.author) == "table" and config.author.editor == true then
       hooks.registerHookCallback("afterInit", function()
         patches.apply("Trail editor", function()
-          return memory.bindTrailType() and modules.ui:createMenuFromFile(EDITOR_MENU) ~= nil
+          -- ui's state returns 0 when the file fails
+          return memory.bindTrailType() and modules.ui:createMenuFromFile(EDITOR_MENU) ~= 0
         end)
       end)
     end
@@ -749,24 +750,29 @@ return {
   getTextDescription = function(self, index)
     return description.getText(index)
   end,
-  ---The trail editor's calls from its menus.
+  ---The trail editor's calls from its menus. The framework passes on a function's first value only,
+  ---so a call with more to say returns one table.
   editorMenu = function(self)
     return patches.trailMenuStruct()
   end,
   editorOpen = function(self)
-    return editor.open(memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)])
+    local view, reason, file = editor.open(memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)])
+    return { view = view, reason = reason, file = file }
   end,
   editorSetPillage = function(self, index, rule)
-    return editor.setPillage(index, rule)
+    local row, state = editor.setPillage(index, rule)
+    return { row = row, state = state }
   end,
   editorCheck = function(self)
     return editor.check()
   end,
   editorSaveDraft = function(self)
-    return editor.saveDraft()
+    local ok, result = editor.saveDraft()
+    return { ok = ok, result = result }
   end,
   editorExport = function(self)
-    return editor.export()
+    local ok, result = editor.export()
+    return { ok = ok, result = result }
   end,
   editorDirty = function(self)
     return editor.dirty()
@@ -786,5 +792,5 @@ return {
     "setTradeable",
     "setProducible",
   },
-  proxy = { ignored = { "editorOpen", "editorSetPillage", "editorCheck" } },
+  proxy = { ignored = { "editorOpen", "editorSetPillage", "editorCheck", "editorSaveDraft", "editorExport" } },
 }
