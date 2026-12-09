@@ -1,8 +1,8 @@
 -- The trail editor's menus, in ui's LuaJIT state: Edit on the trail screen, and the editor itself, a
 -- modal with the trail's missions on the left, the mission's groups, of which Pillage is the one
 -- edited here (Scenario Events' pillage panel), and Check, Save draft, Export and Close. Closing with
--- unsaved changes asks first, also when the game closed the editor (Esc, a right-click). The files are
--- read and written by the module (customskirmishtrails/editor.lua).
+-- unsaved changes asks first, also on Esc and a right-click. The files are read and written by the
+-- module (customskirmishtrails/editor.lua).
 
 local C = api.ui.Controls
 local manager = remote.interface.manager
@@ -23,7 +23,7 @@ local GROUPS = { "basics", "players", "start", "texts", "rules", "events", "pill
 local menuID = manager.getAvailableMenuID(2150)
 local modalID = manager.getAvailableModalMenuID(2150)
 
-local view, current, asking = nil, 1, false
+local view, current = nil, 1
 local group = C:createGroup()
 
 local title = group:add(C:createLabel({ text = texts.title }), { x = LEFT, y = 14, width = 500, height = LINE })
@@ -38,17 +38,14 @@ end }), { x = LEFT, y = 64, width = LIST_WIDTH, height = 550 })
 group:add(C:createLabel({ text = texts.legend, dim = true }), { x = LEFT, y = 620, width = LIST_WIDTH, height = LINE })
 
 -- The mission's groups under their captions; only Pillage is edited here.
-group:add(C:createLabel({ text = texts.caption_mission, dim = true }), { x = MAIN, y = 40, width = 300, height = LINE })
-group:add(C:createLabel({ text = texts.caption_play, dim = true }), { x = MAIN + 4 * 89, y = 40, width = 300, height = LINE })
 local groupOptions = {}
 for i, key in ipairs(GROUPS) do
   groupOptions[i] = { text = texts["group_" .. key], value = key, disabled = key ~= "pillage",
     info = key ~= "pillage" and texts.group_inactive or nil }
 end
 local groups = C:createChoice({ value = "pillage", options = groupOptions })
-for i, option in ipairs(groups.options) do
-  group:add(option, { x = MAIN + (i - 1) * 89, y = 58, width = 85, height = ROW })
-end
+group:addRow(groups.options, { x = MAIN, y = 58, width = MAIN_WIDTH, height = ROW },
+  { captions = { [1] = texts.caption_mission, [5] = texts.caption_play } })
 
 local info = C:createInfoLine({ text = "" })
 
@@ -133,18 +130,14 @@ local items = group:menuItems()
 local menu = api.ui.Menu:createMenu({ menuID = menuID, menuItemsCount = #items })
 for _, item in ipairs(items) do menu:addMenuItem(item) end
 local editor = api.ui.ModalMenu:createModalMenu({ modalMenuID = modalID, menu = menu, width = WIDTH,
-  height = HEIGHT, x = -1, y = -1 })
+  height = HEIGHT, x = -1, y = -1, borderStyle = api.ui.ModalMenu.SOLID,
+  onCancel = function() requestClose() end })
 local dialog = api.ui.Dialog:create({ width = 720 })
 
 local function close()
   TRAILS:editorClose()
-  view, asking = nil, false
+  view = nil
   editor:close()
-end
-
-local function back()
-  asking = false
-  editor:show()
 end
 
 local closeButtons = {
@@ -153,33 +146,25 @@ local closeButtons = {
     if saved.ok then
       close()
     else
-      back()
       info.text = string.format(texts.write_failed, tostring(saved.result))
     end
   end },
   { text = texts.close_discard, onClick = close },
-  { text = texts.close_back, onClick = back },
+  { text = texts.close_back, onClick = function() end, cancel = true },
 }
 
+-- Close, Esc and a right-click: with unsaved changes, the dialog asks over the editor.
 function requestClose()
   panel.share:blur(true)
   if not TRAILS:editorDirty() then return close() end
-  asking = true
   dialog:show(texts.close_unsaved, closeButtons)
-end
-
--- Run from the trail screen's Edit, which is drawn under the editor: the game closes a modal menu on
--- Esc or a right-click; the editor then asks as Close does, and the question counts as Back.
-local function watchClose()
-  if view == nil or editor:isShown() or dialog:isShown() then return end
-  if asking then back() else requestClose() end
 end
 
 -- Opens the editor on the trail the trail screen shows.
 local function open()
   local result = TRAILS:editorOpen()
   local opened, reason, file = result.view, result.reason, result.file
-  view, current, asking = opened, 1, false
+  view, current = opened, 1
   check.text = texts.check
   local rows = {}
   if opened ~= nil then
@@ -196,21 +181,20 @@ local function open()
   editor:show()
 end
 
--- Edit, put ahead of the trail screen's own menu items so that it takes its clicks first.
+-- Edit, put ahead of the trail screen's own menu items so that it takes its clicks first, behind the
+-- game's stop item (type 9): while a modal menu is shown, the game handles none of the screen's
+-- items after it, so they are neither drawn nor clicked under the editor.
 local trailScreen = TRAILS:editorMenu()
 if trailScreen == nil then error("the trail screen's menu is not found") end
 local trailMenu = api.ui.Menu:fromPointer(trailScreen, TRAIL_SCREEN)
 local editGroup = C:createGroup()
-local edit = editGroup:add(C:createButton({ text = texts.edit, onClick = function()
+editGroup:add(C:createButton({ text = texts.edit, onClick = function()
   local ok, err = pcall(open)
   if not ok then log(ERROR, "The trail editor failed to open: " .. tostring(err)) end
 end }), EDIT)
-local drawEdit = edit.draw
-function edit:draw(x, y, width, height, hovered)
-  watchClose()
-  drawEdit(self, x, y, width, height, hovered)
-end
-for index, item in ipairs(editGroup:menuItems()) do trailMenu:insertMenuItem(index - 1, item) end
+local editItems = editGroup:menuItems()
+table.insert(editItems, 1, { menuItemType = 9 })
+for index, item in ipairs(editItems) do trailMenu:insertMenuItem(index - 1, item) end
 registerObject(trailMenu)
 
 log(INFO, string.format("Trail editor: modal %d", modalID))
