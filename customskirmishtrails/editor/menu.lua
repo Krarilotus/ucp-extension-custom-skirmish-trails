@@ -16,8 +16,10 @@ local LEFT, LIST_WIDTH = 20, 240
 local MAIN = LEFT + LIST_WIDTH + 20
 local MAIN_WIDTH = 714
 local ROW, LINE = 28, 18
--- The Edit button on the trail screen, counted from the trail view's origin.
-local EDIT = { x = 690, y = 6, width = 100, height = 28 }
+-- The Edit button on the trail screen, counted from the trail view's origin: at the top right, under
+-- the date. Every trail type draws the date's month ending at (690, 16) and its year and era after
+-- it, unless the trail's layout moves the date.
+local EDIT = { x = 690, y = 48, width = 100, height = 28 }
 local GROUPS = { "basics", "players", "start", "texts", "rules", "events", "pillage", "advanced" }
 
 local menuID = manager.getAvailableMenuID(2150)
