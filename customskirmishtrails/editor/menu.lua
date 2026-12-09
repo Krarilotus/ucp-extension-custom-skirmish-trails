@@ -9,7 +9,7 @@ local manager = remote.interface.manager
 local TRAILS = remote.interface.modules["custom-skirmish-trails"]
 local pillagePanel = require("ucp/modules/scenario-events/editor/pillage")
 
-local texts = remote.interface.modules.ui.texts(nil, "custom-skirmish-trails", "editor.")
+local texts = remote.interface.modules.ui:texts("custom-skirmish-trails", "editor.")
 local TRAIL_SCREEN = 57
 local WIDTH, HEIGHT = 1000, 720
 local LEFT, LIST_WIDTH = 20, 240
@@ -65,7 +65,7 @@ end
 panel = pillagePanel.create({ group = group, x = MAIN, y = 94, width = MAIN_WIDTH, height = 556,
   onChange = function(rule)
     if view == nil or view.missions[current] == nil then return end
-    local row, state = TRAILS.editorSetPillage(nil, current, rule)
+    local row, state = TRAILS:editorSetPillage(current, rule)
     view.missions[current].pillage = rule
     setRow(current, row)
     draft.text = draftText(state or "unsaved")
@@ -84,7 +84,7 @@ local function problemText(p)
 end
 
 local function runCheck()
-  local result = TRAILS.editorCheck(nil)
+  local result = TRAILS:editorCheck()
   for index, row in ipairs(result.rows or {}) do setRow(index, row) end
   check.text = result.count > 0 and string.format(texts.check_count, result.count) or texts.check
   if result.count > 0 then
@@ -105,7 +105,7 @@ check = group:add(C:createButton({ text = texts.check, info = texts.check_info, 
 end }), { x = LEFT, y = 690, width = 150, height = 26 })
 group:add(C:createButton({ text = texts.save_draft, info = texts.save_draft_info, onClick = function()
   if view == nil then return end
-  local ok, result = TRAILS.editorSaveDraft(nil)
+  local ok, result = TRAILS:editorSaveDraft()
   info.text = ok and string.format(texts.saved, result) or string.format(texts.write_failed, tostring(result))
   if ok then
     draft.text = draftText("saved")
@@ -114,7 +114,7 @@ group:add(C:createButton({ text = texts.save_draft, info = texts.save_draft_info
 end }), { x = LEFT + 160, y = 690, width = 170, height = 26 })
 group:add(C:createButton({ text = texts.export, info = texts.export_info, onClick = function()
   if view == nil then return end
-  local ok, result = TRAILS.editorExport(nil)
+  local ok, result = TRAILS:editorExport()
   if ok then
     info.text = string.format(texts.exported, result)
   elseif type(result) == "number" then
@@ -136,7 +136,7 @@ local editor = api.ui.ModalMenu:createModalMenu({ modalMenuID = modalID, menu = 
 local dialog = api.ui.Dialog:create({ width = 720 })
 
 local function close()
-  TRAILS.editorClose(nil)
+  TRAILS:editorClose()
   view, asking = nil, false
   editor:close()
 end
@@ -148,7 +148,7 @@ end
 
 local closeButtons = {
   { text = texts.save_draft, onClick = function()
-    local ok, result = TRAILS.editorSaveDraft(nil)
+    local ok, result = TRAILS:editorSaveDraft()
     if ok then
       close()
     else
@@ -162,7 +162,7 @@ local closeButtons = {
 
 function requestClose()
   panel.share:blur(true)
-  if not TRAILS.editorDirty(nil) then return close() end
+  if not TRAILS:editorDirty() then return close() end
   asking = true
   dialog:show(texts.close_unsaved, closeButtons)
 end
@@ -176,7 +176,7 @@ end
 
 -- Opens the editor on the trail the trail screen shows.
 local function open()
-  local opened, reason, file = TRAILS.editorOpen(nil)
+  local opened, reason, file = TRAILS:editorOpen()
   view, current, asking = opened, 1, false
   check.text = texts.check
   local rows = {}
@@ -195,7 +195,7 @@ local function open()
 end
 
 -- Edit, put ahead of the trail screen's own menu items so that it takes its clicks first.
-local trailScreen = TRAILS.editorMenu(nil)
+local trailScreen = TRAILS:editorMenu()
 if trailScreen == nil then error("the trail screen's menu is not found") end
 local trailMenu = api.ui.Menu:fromPointer(trailScreen, TRAIL_SCREEN)
 local editGroup = C:createGroup()
