@@ -18,7 +18,8 @@ local MAIN_WIDTH = 714
 local ROW, LINE = 28, 18
 -- The Edit button on the trail screen, counted from the trail view's origin: at the top right, under
 -- the date. Every trail type draws the date's month ending at (690, 16) and its year and era after
--- it, unless the trail's layout moves the date.
+-- it, unless the trail's layout moves the date. Where a trail's own background shows around the view,
+-- the trail screen's layout (screen.lua) moves Edit to its top right.
 local EDIT = { x = 690, y = 48, width = 100, height = 28 }
 local GROUPS = { "basics", "players", "start", "texts", "rules", "events", "pillage", "advanced" }
 

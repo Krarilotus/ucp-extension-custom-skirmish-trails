@@ -189,6 +189,11 @@ function visuals.hasAnimation()
   return next(frameTimes) ~= nil
 end
 
+---True when `trailName` has its own background.
+function visuals.hasBackground(trailName)
+  return backgrounds[BACKGROUND_FILES[trailName]] ~= nil
+end
+
 ---True when `trailName` has its background for small screens.
 function visuals.hasSmallBackground(trailName)
   return smallBackgrounds[BACKGROUND_FILES[trailName]] ~= nil

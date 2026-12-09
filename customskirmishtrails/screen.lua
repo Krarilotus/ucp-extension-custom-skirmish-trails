@@ -130,23 +130,43 @@ local function applyGame()
   patches.placeMenuItem(map, map.x, map.y, map.width, map.height)
 end
 
--- Follows the trail screen's menu items to a new array once menu items are inserted ahead of them.
+-- Follows the trail screen's menu items to a new array once menu items are inserted ahead of them,
+-- and finds the editor's Edit button there, keeping the place the editor gave it.
 local function followMenu()
   local array = native.struct and core.readInteger(native.struct)
   if array ~= nil and array ~= native.array and patches.moveTrailMenu(native.menu, array) then
     native.array = array
+  end
+  native.edit = patches.editButton(native.array)
+  if native.edit ~= nil and native.editAt == nil then
+    native.editAt = { x = core.readInteger(native.edit.address + 4), y = core.readInteger(native.edit.address + 8) }
+  end
+end
+
+-- Edit sits at the top right of the trail's picture: the view's, or that of the part of the trail's
+-- own 1024 x 768 background the screen shows.
+local function placeEdit(trailName, small, origin)
+  if native.edit == nil then return end
+  local at = native.editAt
+  if trailName ~= nil and not small and visuals.hasBackground(trailName) then
+    patches.placeMenuItem(native.edit, at.x + math.min(patches.AREA.right, 800 + origin.x) - 800,
+      at.y + math.max(patches.AREA.top, -origin.y))
+  else
+    patches.placeMenuItem(native.edit, at.x, at.y)
   end
 end
 
 local function onOpen(trailName)
   followMenu()
   local trail = trailName and trails[trailName]
+  local origin = { x = core.readInteger(native.origin.x), y = core.readInteger(native.origin.y) }
   local small = false
   if trail ~= nil then
-    small = apply(trailName, trail, { x = core.readInteger(native.origin.x), y = core.readInteger(native.origin.y) })
+    small = apply(trailName, trail, origin)
   elseif trailName ~= nil and next(trails) ~= nil then
     applyGame()
   end
+  placeEdit(trailName, small, origin)
   visuals.showTrailScreen(trailName, small)
 end
 

@@ -140,6 +140,7 @@ patches.TRAIL_MENU_MAP_OFFSET = MENU_ITEMS.map.offset
 local MENU_ITEM_BYTES = "03 00 00 02 ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? %02X %02X %02X %02X"
 local MENU_ITEM_SIZE = 0x50
 local MENU_GROUP_START = 0x01000000
+local MENU_STOP = 9
 -- the menu items another extension may put ahead of the game's
 local MENU_MAX_INSERTED = 8
 
@@ -529,17 +530,33 @@ function patches.trailMenuStruct()
   return site and core.readInteger(site + 6)
 end
 
----Points the addresses of `items` (from trailMenu) at the trail screen's menu items in the array at
----`array`, which items were inserted into ahead of the game's, keeping their game values.
-function patches.moveTrailMenu(items, array)
+-- The trail screen's first item in the menu item array at `array` and its slot, or nil.
+local function trailMenuHeader(array)
   for slot = 0, MENU_MAX_INSERTED do
     local header = array + slot * MENU_ITEM_SIZE
     if core.readInteger(header) == MENU_GROUP_START and core.readInteger(header + 20) == locate("click") then
-      for name, item in pairs(MENU_ITEMS) do items[name].address = header + item.offset end
-      return true
+      return header, slot
     end
   end
-  return false
+end
+
+---Points the addresses of `items` (from trailMenu) at the trail screen's menu items in the array at
+---`array`, which items were inserted into ahead of the game's, keeping their game values.
+function patches.moveTrailMenu(items, array)
+  local header = trailMenuHeader(array)
+  if header == nil then return false end
+  for name, item in pairs(MENU_ITEMS) do items[name].address = header + item.offset end
+  return true
+end
+
+---The editor's Edit button in the menu item array at `array`, as { address }, or nil. The editor
+---puts a stop item, its group start and Edit right ahead of the trail screen's items.
+function patches.editButton(array)
+  local header, slot = trailMenuHeader(array)
+  if header == nil or slot < 3 then return nil end
+  local stop = header - 3 * MENU_ITEM_SIZE
+  if core.readInteger(stop) ~= MENU_STOP or core.readInteger(stop + MENU_ITEM_SIZE) ~= MENU_GROUP_START then return nil end
+  return { address = header - MENU_ITEM_SIZE }
 end
 
 ---The trail screen's menu items by name (map, chicken, back, next, skirmishMasters), each
