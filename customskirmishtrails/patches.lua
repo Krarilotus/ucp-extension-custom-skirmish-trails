@@ -136,7 +136,12 @@ local MENU_ITEMS = {
   back = { offset = 0x140, parameter = 11 },
   map = { offset = 0x190, parameter = 1 },
 }
+patches.TRAIL_MENU_MAP_OFFSET = MENU_ITEMS.map.offset
 local MENU_ITEM_BYTES = "03 00 00 02 ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? %02X %02X %02X %02X"
+local MENU_ITEM_SIZE = 0x50
+local MENU_GROUP_START = 0x01000000
+-- the menu items another extension may put ahead of the game's
+local MENU_MAX_INSERTED = 8
 
 -- The render code's "mov ecx, [originX] / mov eax, [originY]": the trail view's origin on the
 -- screen, ((width - 800) / 2, (height - 600) / 2).
@@ -511,11 +516,36 @@ function patches.viewOrigin()
   return site and { x = core.readInteger(site + 2), y = core.readInteger(site + 7) } or nil
 end
 
+local function menuHeader()
+  local click = locate("click")
+  return click and patches.find(MENU_HEADER:format(table.unpack(core.itob(click))))
+end
+
+---The trail screen's Menu, whose first field points to its menu items, or nil. Its constructor
+---call at start is "push items / mov ecx, menu".
+function patches.trailMenuStruct()
+  local header = menuHeader()
+  local site = header and patches.find(string.format("68 %02X %02X %02X %02X B9 ? ? ? ?", table.unpack(core.itob(header))))
+  return site and core.readInteger(site + 6)
+end
+
+---Points the addresses of `items` (from trailMenu) at the trail screen's menu items in the array at
+---`array`, which items were inserted into ahead of the game's, keeping their game values.
+function patches.moveTrailMenu(items, array)
+  for slot = 0, MENU_MAX_INSERTED do
+    local header = array + slot * MENU_ITEM_SIZE
+    if core.readInteger(header) == MENU_GROUP_START and core.readInteger(header + 20) == locate("click") then
+      for name, item in pairs(MENU_ITEMS) do items[name].address = header + item.offset end
+      return true
+    end
+  end
+  return false
+end
+
 ---The trail screen's menu items by name (map, chicken, back, next, skirmishMasters), each
 ---{ address, x, y, width, height } with the game's values, or nil.
 function patches.trailMenu()
-  local click = locate("click")
-  local header = click and patches.find(MENU_HEADER:format(table.unpack(core.itob(click))))
+  local header = menuHeader()
   if header == nil then return nil end
   local items = {}
   for name, item in pairs(MENU_ITEMS) do

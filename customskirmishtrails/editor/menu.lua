@@ -1,0 +1,177 @@
+-- The trail editor's menus, in ui's LuaJIT state: Edit on the trail screen, and the editor itself, a
+-- modal with the trail's missions on the left, the mission's groups, of which Pillage is the one
+-- edited here (Scenario Events' pillage panel), and Check, Save draft, Export and Close. The files
+-- are read and written by the module (customskirmishtrails/editor.lua).
+
+local C = api.ui.Controls
+local manager = remote.interface.manager
+local TRAILS = remote.interface.modules["custom-skirmish-trails"]
+local pillagePanel = require("ucp/modules/scenario-events/editor/pillage")
+
+local texts = TRAILS.editorTexts(nil)
+local TRAIL_SCREEN = 57
+local WIDTH, HEIGHT = 1000, 720
+local LEFT, LIST_WIDTH = 20, 240
+local MAIN = LEFT + LIST_WIDTH + 20
+local MAIN_WIDTH = 714
+local ROW, LINE = 28, 18
+-- The Edit button on the trail screen, counted from the trail view's origin.
+local EDIT = { x = 690, y = 6, width = 100, height = 28 }
+local GROUPS = { "basics", "players", "start", "texts", "rules", "events", "pillage", "advanced" }
+
+local menuID = manager.getAvailableMenuID(2150)
+local modalID = manager.getAvailableModalMenuID(2150)
+
+local view, current, confirming = nil, 1, false
+local group = C:createGroup()
+
+local title = group:add(C:createLabel({ text = texts.title }), { x = LEFT, y = 14, width = 500, height = LINE })
+local draft = group:add(C:createLabel({ text = "", dim = true }), { x = 700, y = 14, width = WIDTH - 720, height = LINE })
+group:add(C:createLabel({ text = texts.missions, dim = true }), { x = LEFT, y = 44, width = LIST_WIDTH, height = LINE })
+
+local panel
+local list = group:add(C:createList({ rows = {}, rowHeight = 22, onSelect = function(index)
+  current = index
+  panel:set(view.missions[index].pillage)
+end }), { x = LEFT, y = 64, width = LIST_WIDTH, height = 550 })
+group:add(C:createLabel({ text = texts.legend, dim = true }), { x = LEFT, y = 620, width = LIST_WIDTH, height = LINE })
+
+-- The mission's groups under their captions; only Pillage is edited here.
+group:add(C:createLabel({ text = texts.caption_mission, dim = true }), { x = MAIN, y = 40, width = 300, height = LINE })
+group:add(C:createLabel({ text = texts.caption_play, dim = true }), { x = MAIN + 4 * 89, y = 40, width = 300, height = LINE })
+local groupOptions = {}
+for i, key in ipairs(GROUPS) do
+  groupOptions[i] = { text = texts["group_" .. key], value = key, disabled = key ~= "pillage",
+    info = key ~= "pillage" and texts.group_inactive or nil }
+end
+local groups = C:createChoice({ value = "pillage", options = groupOptions })
+for i, option in ipairs(groups.options) do
+  group:add(option, { x = MAIN + (i - 1) * 89, y = 58, width = 85, height = ROW })
+end
+
+local info = C:createInfoLine({ text = "" })
+
+local function draftText(state)
+  return texts["draft_" .. state] or ""
+end
+
+local function setRow(index, row)
+  if row == nil then return end
+  view.missions[index].text, view.missions[index].summary = row.text, row.summary
+  list.rows[index] = { text = row.text, summary = row.summary }
+end
+
+panel = pillagePanel.create({ group = group, x = MAIN, y = 94, width = MAIN_WIDTH, height = 556,
+  onChange = function(rule)
+    if view == nil or view.missions[current] == nil then return end
+    local row, state = TRAILS.editorSetPillage(nil, current, rule)
+    view.missions[current].pillage = rule
+    setRow(current, row)
+    draft.text, confirming = draftText(state or "unsaved"), false
+  end })
+
+group:add(info, { x = LEFT, y = 652, width = WIDTH - 2 * LEFT, height = 36 })
+
+local check
+local function problemText(p)
+  local key = p.where == "pillage.structures" and (p.problem:match("^'(.-)'") and "problem_structures_unknown"
+    or "problem_structures_empty") or p.where == "pillage.players" and "problem_players"
+    or p.where == "pillage.percent" and "problem_percent" or "problem_other"
+  if key == "problem_structures_unknown" then return string.format(texts[key], p.text, p.problem:match("^'(.-)'")) end
+  if key == "problem_structures_empty" or key == "problem_percent" then return string.format(texts[key], p.text) end
+  return string.format(texts[key], p.text, p.problem)
+end
+
+local function runCheck()
+  local result = TRAILS.editorCheck(nil)
+  for index, row in ipairs(result.rows or {}) do setRow(index, row) end
+  check.text = result.count > 0 and string.format(texts.check_count, result.count) or texts.check
+  if result.count > 0 then
+    local first = result.problems[1]
+    info.text = problemText(first)
+    current, list.selected = first.mission, first.mission
+    list:scrollTo(first.mission)
+    panel:set(view.missions[first.mission].pillage)
+  else
+    info.text = texts.check_clean
+  end
+  return result
+end
+
+local function close()
+  panel.share:blur(true)
+  TRAILS.editorClose(nil)
+  view = nil
+  game.UI.activateModalMenu(game.UI.MenuModalComposition1, -1, false)
+end
+
+check = group:add(C:createButton({ text = texts.check, info = texts.check_info, onClick = function()
+  if view ~= nil then runCheck() end
+end }), { x = LEFT, y = 690, width = 150, height = 26 })
+group:add(C:createButton({ text = texts.save_draft, info = texts.save_draft_info, onClick = function()
+  if view == nil then return end
+  local ok, result = TRAILS.editorSaveDraft(nil)
+  info.text = ok and string.format(texts.saved, result) or string.format(texts.write_failed, tostring(result))
+  if ok then
+    draft.text, confirming = draftText("saved"), false
+    for index, mission in ipairs(view.missions) do list.rows[index] = { text = mission.text, summary = mission.summary } end
+  end
+end }), { x = LEFT + 160, y = 690, width = 170, height = 26 })
+group:add(C:createButton({ text = texts.export, info = texts.export_info, onClick = function()
+  if view == nil then return end
+  local ok, result = TRAILS.editorExport(nil)
+  if ok then
+    info.text = string.format(texts.exported, result)
+  elseif type(result) == "number" then
+    runCheck()
+    info.text = string.format(texts.export_blocked, result)
+  else
+    info.text = string.format(texts.write_failed, tostring(result))
+  end
+end }), { x = LEFT + 340, y = 690, width = 150, height = 26 })
+group:add(C:createButton({ text = texts.close, onClick = function()
+  if view ~= nil and TRAILS.editorDirty(nil) and not confirming then
+    confirming, info.text = true, texts.close_unsaved
+    return
+  end
+  close()
+end }), { x = WIDTH - LEFT - 150, y = 690, width = 150, height = 26 })
+
+local items = group:menuItems()
+local menu = api.ui.Menu:createMenu({ menuID = menuID, menuItemsCount = #items })
+for _, item in ipairs(items) do menu:addMenuItem(item) end
+api.ui.ModalMenu:createModalMenu({ modalMenuID = modalID, menu = menu, width = WIDTH, height = HEIGHT, x = -1, y = -1 })
+
+-- Opens the editor on the trail the trail screen shows.
+local function open()
+  local opened, reason, file = TRAILS.editorOpen(nil)
+  view, current, confirming = opened, 1, false
+  check.text = texts.check
+  local rows = {}
+  if opened ~= nil then
+    title.text = opened.title ~= "" and (texts.title .. ": " .. opened.title) or texts.title
+    draft.text = draftText(opened.draft)
+    for index, mission in ipairs(opened.missions) do rows[index] = { text = mission.text, summary = mission.summary } end
+    info.text = ""
+  else
+    title.text, draft.text = texts.title, ""
+    info.text = string.format(texts[reason] or "%s", tostring(file))
+  end
+  list.rows, list.selected, list.first = rows, opened and #rows > 0 and 1 or nil, 0
+  panel:set(opened and opened.missions[1] and opened.missions[1].pillage or nil)
+  game.UI.activateModalMenu(game.UI.MenuModalComposition1, modalID, false)
+end
+
+-- Edit, put ahead of the trail screen's own menu items so that it takes its clicks first.
+local trailScreen = TRAILS.editorMenu(nil)
+if trailScreen == nil then error("the trail screen's menu is not found") end
+local trailMenu = api.ui.Menu:fromPointer(trailScreen, TRAIL_SCREEN)
+local editGroup = C:createGroup()
+editGroup:add(C:createButton({ text = texts.edit, onClick = function()
+  local ok, err = pcall(open)
+  if not ok then log(ERROR, "The trail editor failed to open: " .. tostring(err)) end
+end }), EDIT)
+for index, item in ipairs(editGroup:menuItems()) do trailMenu:insertMenuItem(index - 1, item) end
+registerObject(trailMenu)
+
+log(INFO, string.format("Trail editor: modal %d", modalID))

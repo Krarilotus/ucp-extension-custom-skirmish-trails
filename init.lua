@@ -22,6 +22,8 @@ local route = require("customskirmishtrails.route")
 local screen = require("customskirmishtrails.screen")
 local missionjson = require("customskirmishtrails.missionjson")
 local outcomes = require("customskirmishtrails.outcomes")
+local editor = require("customskirmishtrails.editor")
+local editorTexts = require("customskirmishtrails.editortexts")
 
 local REGISTRY = memory.REGISTRY
 local fetchCurrentTrail = memory.fetchCurrentTrail
@@ -340,6 +342,9 @@ local function readTrailSource(config, trail)
   return settings, entries, sourcePath
 end
 
+-- The trail editor's menus, run in ui's LuaJIT state.
+local EDITOR_MENU = "ucp/modules/custom-skirmish-trails/customskirmishtrails/editor/menu.lua"
+
 local function missionOptions(trailEntries, trailSettings)
   local requested = {}
   for trailName, entries in pairs(trailEntries) do
@@ -410,6 +415,16 @@ return {
       end
     end
     if next(trailSettings) == nil and next(trailEntries) == nil then return end
+    for trailName, settings in pairs(trailSettings) do
+      if trailEntries[trailName] ~= nil then editor.register(trailName, settings) end
+    end
+    if type(config.author) == "table" and config.author.editor == true then
+      hooks.registerHookCallback("afterInit", function()
+        patches.apply("Trail editor", function()
+          return memory.bindTrailType() and modules.ui:createMenuFromFile(EDITOR_MENU) ~= nil
+        end)
+      end)
+    end
     if next(MISSION_RULES) ~= nil or outcomes.used() then
       -- the rules of the trail mission a game plays, asked as it starts, with its trail's memory
       modules["scenario-events"]:registerMissionRules(function(kind)
@@ -735,6 +750,34 @@ return {
   getTextDescription = function(self, index)
     return description.getText(index)
   end,
+  ---The trail editor's calls from its menus.
+  editorMenu = function(self)
+    return patches.trailMenuStruct()
+  end,
+  editorTexts = function(self)
+    return editorTexts()
+  end,
+  editorOpen = function(self)
+    return editor.open(memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)])
+  end,
+  editorSetPillage = function(self, index, rule)
+    return editor.setPillage(index, rule)
+  end,
+  editorCheck = function(self)
+    return editor.check()
+  end,
+  editorSaveDraft = function(self)
+    return editor.saveDraft()
+  end,
+  editorExport = function(self)
+    return editor.export()
+  end,
+  editorDirty = function(self)
+    return editor.dirty()
+  end,
+  editorClose = function(self)
+    editor.close()
+  end,
   setTextDescription = function(self, index, value)
     return description.setText(index, value)
   end,
@@ -746,5 +789,6 @@ return {
     "setText",
     "setTradeable",
     "setProducible",
-  }
+  },
+  proxy = { ignored = { "editorTexts", "editorOpen", "editorSetPillage", "editorCheck" } },
 }

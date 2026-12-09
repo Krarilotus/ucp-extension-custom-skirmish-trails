@@ -130,7 +130,16 @@ local function applyGame()
   patches.placeMenuItem(map, map.x, map.y, map.width, map.height)
 end
 
+-- Follows the trail screen's menu items to a new array once menu items are inserted ahead of them.
+local function followMenu()
+  local array = native.struct and core.readInteger(native.struct)
+  if array ~= nil and array ~= native.array and patches.moveTrailMenu(native.menu, array) then
+    native.array = array
+  end
+end
+
 local function onOpen(trailName)
+  followMenu()
   local trail = trailName and trails[trailName]
   local small = false
   if trail ~= nil then
@@ -150,8 +159,9 @@ function screen.install(layouts)
   local site = patches.siteAddress(VIEW_PREPARE_SITE, "the trail screen")
   local open = patches.functionAddress("open")
   if site == nil or open == nil or not memory.bindTrailType() then return false end
-  native = { origin = patches.viewOrigin(), menu = patches.trailMenu() }
+  native = { origin = patches.viewOrigin(), menu = patches.trailMenu(), struct = patches.trailMenuStruct() }
   if native.origin == nil or native.menu == nil then return false end
+  native.array = native.menu.map.address - patches.TRAIL_MENU_MAP_OFFSET
 
   local moveFinished, moveChicken
   for trailName, trail in pairs(layouts) do
