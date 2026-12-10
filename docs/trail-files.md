@@ -166,7 +166,7 @@ The mission data holds one set of texts, the default language. Each further lang
 }
 ```
 
-Validate language files with [the language-file schema](../resources/trail-language.schema.json). Missions are found by their number, or by their node id when the trail's route names its missions by file (`"door05": { ... }`). A text a language file does not have shows the mission data's text; strict mode lists those. A mission's `"events": { "fair-paid": "..." }` gives the text of the `say` actions of its event with that id.
+Validate language files with [the language-file schema](../resources/trail-language.schema.json). Missions are found by their number, or by their node id when the trail's route names its missions by file (`"door05": { ... }`). A text a language file does not have shows the mission data's text; strict mode lists those. A mission's `"events": { "fair-paid": "..." }` gives the text of the `say` actions of its event with that id. An end with an `end_screen` (see End screens) takes its lines as `end_screen_line_01` to `end_screen_line_05`.
 
 ## Strict mode
 Set `custom-skirmish-trails.csv.strict_format` in your profile or preset to see detailed startup diagnostics for CSV, mission, language and trail settings files. Leave it off for summary warnings.
@@ -322,6 +322,7 @@ A node has:
   number: its last mission). `"end": false` keeps a node from being that end. When no node is left,
   the trail has no end yet, for example a trail that gets one more mission each day: winning its
   last mission returns to the trail screen as other wins do, and a chicken still can't skip it.
+- `end_screen`: an end's own end of the trail, see below.
 - Other fields of a node are not used.
 
 A node can be played once its `requires` and `requires_any` are passed, its `unlock` holds and its
@@ -409,3 +410,42 @@ counts as passed, so progress from before the trail had its route is kept.
   themselves, were alive at the win. Other words after the node, such as a difficulty, are
   skipped. A skip with a chicken is not a win. Delete the
   file to start the trail's unlocks and rewards over.
+
+#### End screens (`end_screen`)
+
+An end node can show its own end of the trail, the screen the game plays when a trail is won. Each
+field replaces one part of the game's screen; what an end doesn't give stays the game's, and a trail
+without `end_screen` shows the game's screen.
+
+```json
+"castle": { "file": "missions/castle.json", "position": { "x": 200, "y": 170 },
+            "requires": ["forest", "river"], "end": true,
+            "end_screen": {
+              "text": ["The castle is yours.", "", "Your banner flies over the land.", "", "Thank you for playing."],
+              "background": "ending/castle.png",
+              "frames": ["ending/rat.png", null, null, null, "ending/saladin.png"],
+              "jester": "ending/jester.tgx",
+              "jester_video": "ending/jester.bik",
+              "videos": ["ending/rat.bik"],
+              "speech": ["ending/rat.wav", null, null, null, "ending/saladin.wav"]
+            } }
+```
+
+- `text`: the screen's five lines, in the trail's default language. A language file gives them for
+  this mission as `end_screen_line_01` to `end_screen_line_05` (see Language files). A line neither
+  gives, or `null`, keeps the game's line; `""` is an empty line. A line is cut to 1023 bytes.
+- `background`: the screen's picture (the game's `sktrail_win.tgx`), and `jester`: the jester's
+  picture (`jesterlast.tgx`). A .tgx is used as it is; a .png, .jpg or .bmp is turned into a .tgx in
+  the user data folder the first time the screen shows it. Use the size of the game's picture.
+- `jester_video`: the jester's Bink video (`action_jester.bik`, the size of the game's). The same
+  video plays in every frame during the jester's pass and the loop. A trail that replaces `jester`
+  and `jester_video` hides the game's jester.
+- `frames`, `videos`, `speech`: one entry per lord the screen shows, in the game's order: Rat, Snake,
+  Pig, Wolf, Saladin, Sultan, Richard, Caliph. `frames` are the lords' pictures (`endframe1.tgx` to
+  `endframe8.tgx`, as `background`), `videos` their Bink videos (.bik, the size of the game's) and
+  `speech` what they say (.wav). `null` or `""` keeps the game's file of that lord.
+
+Paths are relative to the trail settings file. A file that can't be opened is reported in the log,
+and the game's file is shown instead. The screen shows an end's `end_screen` after a win of that end;
+once it closes, the game's own texts and files are back. `end_screen` on a node that isn't an end is
+reported and not used.

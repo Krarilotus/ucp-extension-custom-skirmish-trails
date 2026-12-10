@@ -106,6 +106,26 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "end_screen_line_01": {
+              "description": "Translated line 1 of this end's end of the trail (an end node with end_screen); omission keeps the original line.",
+              "type": "string"
+            },
+            "end_screen_line_02": {
+              "description": "Translated line 2 of this end's end of the trail; omission keeps the original line.",
+              "type": "string"
+            },
+            "end_screen_line_03": {
+              "description": "Translated line 3 of this end's end of the trail; omission keeps the original line.",
+              "type": "string"
+            },
+            "end_screen_line_04": {
+              "description": "Translated line 4 of this end's end of the trail; omission keeps the original line.",
+              "type": "string"
+            },
+            "end_screen_line_05": {
+              "description": "Translated line 5 of this end's end of the trail; omission keeps the original line.",
+              "type": "string"
             }
           }
         }

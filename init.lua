@@ -23,6 +23,7 @@ local screen = require("customskirmishtrails.screen")
 local missionjson = require("customskirmishtrails.missionjson")
 local outcomes = require("customskirmishtrails.outcomes")
 local editor = require("customskirmishtrails.editor")
+local endscreen = require("customskirmishtrails.endscreen")
 
 local REGISTRY = memory.REGISTRY
 local fetchCurrentTrail = memory.fetchCurrentTrail
@@ -528,6 +529,9 @@ return {
         elseif sides ~= nil and #sides.ends > 1 then
           patches.apply(trail.type .. " trail endings", progress.installEndings, trail.name)
         end
+        if sides ~= nil then
+          patches.apply(trail.type .. " trail end screens", endscreen.install, trail.name, sides, settings)
+        end
         local pictures = false
         if settings.visuals.iconSheet ~= nil then
           local selected = settings.visuals.selectedIcons
@@ -661,6 +665,7 @@ return {
               language, trail.type))
           end
           LOCKED_TEXTS[trail.name] = (languageTexts and languageTexts.lockedText) or trailSettingsForTexts.lockedText
+          endscreen.setLanguage(trail.name, languageTexts, trailSettingsForTexts.missionKeys)
           patches.apply(trail.type .. " trail title and summary", menutext.apply, trail.name,
             (languageTexts and languageTexts.title) or trailSettingsForTexts.title,
             (languageTexts and languageTexts.summary) or trailSettingsForTexts.summary)
