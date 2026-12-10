@@ -1,3 +1,4 @@
+local endscreen = require("customskirmishtrails.endscreen")
 local memory = require("customskirmishtrails.memory")
 local outcomes = require("customskirmishtrails.outcomes")
 local patches = require("customskirmishtrails.patches")
@@ -148,6 +149,7 @@ local function hookWins(state, purpose)
     if r ~= nil then
       r:pass(row)
       recordWin(state, row)
+      endscreen.won(state.trail, row)
       if state.endAt ~= nil then
         state.endAt(r:isEnd(row) and row or r.count - 1)
       end

@@ -26,6 +26,8 @@ texts.COLUMNS = {
   "player1_name", "player2_name", "player3_name", "player4_name",
   "player5_name", "player6_name", "player7_name", "player8_name",
   "scenario_briefing",
+  "end_screen_line_01", "end_screen_line_02", "end_screen_line_03", "end_screen_line_04",
+  "end_screen_line_05",
 }
 local IS_TEXT = {}
 for _, column in ipairs(texts.COLUMNS) do
